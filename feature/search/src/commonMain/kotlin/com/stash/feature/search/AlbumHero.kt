@@ -1,5 +1,7 @@
 package com.stash.feature.search
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -12,6 +14,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -38,6 +41,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
@@ -46,7 +50,10 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import com.stash.core.ui.ambient.currentGround
+import com.stash.core.ui.ambient.rememberCoverRoles
 import com.stash.core.ui.theme.StashTheme
 import com.stash.core.ui.util.formatTotalDuration
 
@@ -114,10 +121,32 @@ fun AlbumHero(
 
     BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
         val isWide = maxWidth >= 600.dp
+        val useLargeHeadline = maxWidth >= 820.dp
         if (isWide) {
+            val ground = currentGround()
+            val coverRoles = rememberCoverRoles(hero.thumbnailUrl, ground)
+            val targetBackdrop = if (coverRoles.glow.alpha > 0f) {
+                val alpha = if (ground.isLight) 0.24f else (coverRoles.glow.alpha * 1.45f).coerceIn(0.22f, 0.34f)
+                coverRoles.glow.copy(alpha = alpha)
+            } else {
+                Color.Transparent
+            }
+            val backdropColor by animateColorAsState(
+                targetValue = targetBackdrop,
+                animationSpec = tween(500),
+                label = "albumDiscoveryHeroBackdrop",
+            )
+
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .background(
+                        Brush.verticalGradient(
+                            0f to backdropColor,
+                            0.65f to backdropColor.copy(alpha = backdropColor.alpha * 0.42f),
+                            1f to Color.Transparent,
+                        ),
+                    )
                     .padding(horizontal = 24.dp, vertical = 16.dp),
             ) {
                 // Top navigation + streaming mode bar
@@ -159,7 +188,8 @@ fun AlbumHero(
                     Box(
                         modifier = Modifier
                             .size(180.dp)
-                            .clip(RoundedCornerShape(16.dp)),
+                            .shadow(elevation = 16.dp, shape = RoundedCornerShape(14.dp))
+                            .clip(RoundedCornerShape(14.dp)),
                     ) {
                         if (hero.thumbnailUrl != null) {
                             AsyncImage(
@@ -194,8 +224,16 @@ fun AlbumHero(
 
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
+                            text = "ALBUM",
+                            style = MaterialTheme.typography.labelSmall,
+                            letterSpacing = 1.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Text(
                             text = hero.title,
-                            style = MaterialTheme.typography.headlineMedium,
+                            style = if (useLargeHeadline) MaterialTheme.typography.headlineLarge else MaterialTheme.typography.headlineMedium,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onBackground,
                             maxLines = 2,

@@ -1,6 +1,8 @@
 package com.stash.feature.library
 
 import com.stash.core.ui.components.BackHandler
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -9,6 +11,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -34,6 +37,7 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PlaylistAdd
 import androidx.compose.material.icons.filled.PlaylistAddCheck
 import androidx.compose.material.icons.filled.PlaylistPlay
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material3.Button
@@ -73,6 +77,8 @@ import com.stash.core.ui.components.DetailTrackRow
 import com.stash.core.ui.components.NowPlayingJumpChip
 import com.stash.core.ui.components.SearchFilterBar
 import com.stash.core.ui.components.TrackOptionsSheet
+import com.stash.core.ui.ambient.currentGround
+import com.stash.core.ui.ambient.rememberCoverRoles
 import com.stash.core.ui.selection.RemoveDownloadsConfirmDialog
 import com.stash.core.ui.selection.SelectionAction
 import com.stash.core.ui.selection.removeDownloadsNeedsConfirm
@@ -82,6 +88,7 @@ import com.stash.core.ui.theme.StashTheme
 import com.stash.core.ui.util.formatTotalDuration
 import com.stash.core.ui.components.bottomChromePadding
 import com.stash.core.ui.components.sheetBarsFollow
+import androidx.compose.ui.unit.sp
 
 /**
  * Album Detail screen entry point.
@@ -141,6 +148,9 @@ fun AlbumDetailScreen(
                 color = MaterialTheme.colorScheme.primary,
             )
         } else {
+            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            val isWide = maxWidth >= 600.dp
+
             LazyColumn(
                 state = listState,
                 modifier = Modifier.fillMaxSize(),
@@ -209,6 +219,46 @@ fun AlbumDetailScreen(
                     }
                 }
 
+                // ── Wide track table column header ──────────────────────
+                if (isWide && state.tracks.isNotEmpty()) {
+                    item(key = "table-header") {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 20.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = "#",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = extendedColors.textTertiary,
+                                    modifier = Modifier.width(28.dp),
+                                )
+                                Text(
+                                    text = "Title",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = extendedColors.textTertiary,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Icon(
+                                    imageVector = Icons.Default.Schedule,
+                                    contentDescription = "Duration",
+                                    tint = extendedColors.textTertiary,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Spacer(modifier = Modifier.width(32.dp))
+                            }
+                            HorizontalDivider(
+                                modifier = Modifier.padding(horizontal = 16.dp),
+                                thickness = 0.5.dp,
+                                color = extendedColors.glassBorder,
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                        }
+                    }
+                }
+
                 // -- Track list --
                 itemsIndexed(
                     items = state.tracks,
@@ -230,7 +280,7 @@ fun AlbumDetailScreen(
                         onMoreClick = { selectedTrack = track },
                     )
 
-                    if (index < state.tracks.lastIndex) {
+                    if (!isWide && index < state.tracks.lastIndex) {
                         HorizontalDivider(
                             modifier = Modifier.padding(start = 80.dp, end = 20.dp),
                             thickness = 0.5.dp,
@@ -248,6 +298,7 @@ fun AlbumDetailScreen(
                 trackCount = state.tracks.size,
                 enabled = !selection.isActive,
             )
+            }
         }
 
         // ── Selection chrome (overlaid contextual top + bottom bars) ────────
@@ -430,10 +481,32 @@ private fun AlbumDetailHeader(
 
     BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
         val isWide = maxWidth >= 600.dp
+        val useLargeHeadline = maxWidth >= 820.dp
         if (isWide) {
+            val ground = currentGround()
+            val coverRoles = rememberCoverRoles(albumArt, ground)
+            val targetBackdrop = if (coverRoles.glow.alpha > 0f) {
+                val alpha = if (ground.isLight) 0.24f else (coverRoles.glow.alpha * 1.45f).coerceIn(0.22f, 0.34f)
+                coverRoles.glow.copy(alpha = alpha)
+            } else {
+                Color.Transparent
+            }
+            val backdropColor by animateColorAsState(
+                targetValue = targetBackdrop,
+                animationSpec = tween(500),
+                label = "albumHeroBackdrop",
+            )
+
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .background(
+                        Brush.verticalGradient(
+                            0f to backdropColor,
+                            0.65f to backdropColor.copy(alpha = backdropColor.alpha * 0.42f),
+                            1f to Color.Transparent,
+                        ),
+                    )
                     .padding(horizontal = 24.dp, vertical = 16.dp),
             ) {
                 Row(
@@ -466,7 +539,8 @@ private fun AlbumDetailHeader(
                     Box(
                         modifier = Modifier
                             .size(180.dp)
-                            .clip(RoundedCornerShape(16.dp)),
+                            .shadow(elevation = 16.dp, shape = RoundedCornerShape(14.dp))
+                            .clip(RoundedCornerShape(14.dp)),
                     ) {
                         if (albumArt != null) {
                             AsyncImage(
@@ -501,8 +575,16 @@ private fun AlbumDetailHeader(
 
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
+                            text = "ALBUM",
+                            style = MaterialTheme.typography.labelSmall,
+                            letterSpacing = 1.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
                             text = state.albumName,
-                            style = MaterialTheme.typography.headlineMedium,
+                            style = if (useLargeHeadline) MaterialTheme.typography.headlineLarge else MaterialTheme.typography.headlineMedium,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onBackground,
                             maxLines = 2,

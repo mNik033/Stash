@@ -17,14 +17,19 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.zIndex
 import kotlinx.coroutines.launch
 import com.stash.core.ui.components.BackHandler
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -53,6 +58,7 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PlaylistAdd
 import androidx.compose.material.icons.filled.PlaylistAddCheck
 import androidx.compose.material.icons.filled.PlaylistPlay
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Shuffle
@@ -111,6 +117,8 @@ import com.stash.core.ui.components.SearchFilterBar
 import com.stash.core.ui.components.SourceIndicator
 import com.stash.core.ui.components.playlistSourceMarks
 import com.stash.core.ui.components.TrackOptionsSheet
+import com.stash.core.ui.ambient.currentGround
+import com.stash.core.ui.ambient.rememberCoverRoles
 import com.stash.core.ui.selection.RemoveDownloadsConfirmDialog
 import com.stash.core.ui.selection.SelectionAction
 import com.stash.core.ui.selection.removeDownloadsNeedsConfirm
@@ -120,6 +128,7 @@ import com.stash.core.ui.theme.StashTheme
 import com.stash.core.ui.util.formatTotalDuration
 import com.stash.core.ui.components.bottomChromePadding
 import com.stash.core.ui.components.sheetBarsFollow
+import androidx.compose.ui.unit.sp
 
 /**
  * Playlist Detail screen entry point.
@@ -265,6 +274,26 @@ fun PlaylistDetailScreen(
                 color = MaterialTheme.colorScheme.primary,
             )
         } else {
+            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            val isWide = maxWidth >= 600.dp
+            val mix = state.playlist?.takeIf { it.type == PlaylistType.STASH_MIX }
+            val button = downloadButton?.takeIf { !it.followed }
+            val wideExtraActions: (@Composable () -> Unit)? =
+                if (isWide && (button != null || (stashMixRow != null && mix != null))) {
+                    {
+                        button?.let {
+                            DownloadButton(
+                                state = it,
+                                onClick = { viewModel.toggleDownload() },
+                                onTurnOff = { viewModel.turnDownloadOff() },
+                            )
+                        }
+                        if (stashMixRow != null && mix != null) stashMixRow(mix.id, Modifier)
+                    }
+                } else {
+                    null
+                }
+
             LazyColumn(
                 state = listState,
                 modifier = Modifier.fillMaxSize(),
@@ -287,14 +316,13 @@ fun PlaylistDetailScreen(
                         readOnly = readOnly,
                         albumArtist = albumArtist,
                         onSetImage = launchImagePicker,
+                        wideExtraActions = wideExtraActions,
                     )
                 }
 
                 // ── Download button (#474), and beside it a Stash Mix's own toggle (Daily Discover: Your record) ──
-                // A followed mix has its Download in its follow block.
-                val mix = state.playlist?.takeIf { it.type == PlaylistType.STASH_MIX }
-                val button = downloadButton?.takeIf { !it.followed }
-                if (button != null || (stashMixRow != null && mix != null)) {
+                // A followed mix has its Download in its follow block; wide screens inline these in the hero action row.
+                if (!isWide && (button != null || (stashMixRow != null && mix != null))) {
                     item(key = "download") {
                         Row(
                             modifier = Modifier.fillMaxWidth().padding(start = HeaderGutter, end = HeaderGutter, bottom = 8.dp),
@@ -551,6 +579,46 @@ fun PlaylistDetailScreen(
                     }
                 }
 
+                // ── Wide track table column header ──────────────────────
+                if (isWide && !editingOrder && state.tracks.isNotEmpty()) {
+                    item(key = "table-header") {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 20.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = "#",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = extendedColors.textTertiary,
+                                    modifier = Modifier.width(28.dp),
+                                )
+                                Text(
+                                    text = "Title",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = extendedColors.textTertiary,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Icon(
+                                    imageVector = Icons.Default.Schedule,
+                                    contentDescription = "Duration",
+                                    tint = extendedColors.textTertiary,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Spacer(modifier = Modifier.width(32.dp))
+                            }
+                            HorizontalDivider(
+                                modifier = Modifier.padding(horizontal = 16.dp),
+                                thickness = 0.5.dp,
+                                color = extendedColors.glassBorder,
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                        }
+                    }
+                }
+
                 // ── Track list ──────────────────────────────────────────
                 if (!editingOrder) itemsIndexed(
                     items = state.tracks,
@@ -571,8 +639,8 @@ fun PlaylistDetailScreen(
                         onMoreClick = { selectedTrack = track },
                     )
 
-                    // Subtle divider between rows (skip after last item).
-                    if (index < state.tracks.lastIndex) {
+                    // Subtle divider between rows on narrow layouts (skip after last item).
+                    if (!isWide && index < state.tracks.lastIndex) {
                         HorizontalDivider(
                             modifier = Modifier.padding(start = 80.dp, end = 20.dp),
                             thickness = 0.5.dp,
@@ -591,6 +659,7 @@ fun PlaylistDetailScreen(
                 trackCount = state.tracks.size,
                 enabled = !selection.isActive,
             )
+            }
         }
 
         // ── Selection chrome (overlaid contextual top + bottom bars) ────────
@@ -936,6 +1005,7 @@ private val HeaderGutter = 20.dp
  * Displays the playlist artwork, title, metadata subtitle, and action buttons.
  * A gradient scrim overlays the bottom of the artwork for text readability.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun PlaylistHeader(
     state: PlaylistDetailUiState,
@@ -949,16 +1019,39 @@ private fun PlaylistHeader(
     /** A saved album's artist: the header says "Album · artist", and the cover stays the album's. Null for a playlist. */
     albumArtist: String? = null,
     onSetImage: () -> Unit,
+    wideExtraActions: (@Composable () -> Unit)? = null,
 ) {
     val playlist = state.playlist ?: return
     val extendedColors = StashTheme.extendedColors
 
     BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
         val isWide = maxWidth >= 600.dp
+        val useLargeHeadline = maxWidth >= 820.dp
         if (isWide) {
+            val ground = currentGround()
+            val coverRoles = rememberCoverRoles(playlist.artUrl, ground)
+            val targetBackdrop = if (coverRoles.glow.alpha > 0f) {
+                val alpha = if (ground.isLight) 0.24f else (coverRoles.glow.alpha * 1.45f).coerceIn(0.22f, 0.34f)
+                coverRoles.glow.copy(alpha = alpha)
+            } else {
+                Color.Transparent
+            }
+            val backdropColor by animateColorAsState(
+                targetValue = targetBackdrop,
+                animationSpec = tween(500),
+                label = "playlistHeroBackdrop",
+            )
+
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .background(
+                        Brush.verticalGradient(
+                            0f to backdropColor,
+                            0.65f to backdropColor.copy(alpha = backdropColor.alpha * 0.42f),
+                            1f to Color.Transparent,
+                        ),
+                    )
                     .padding(horizontal = 24.dp, vertical = 16.dp),
             ) {
                 Row(
@@ -991,7 +1084,8 @@ private fun PlaylistHeader(
                     Box(
                         modifier = Modifier
                             .size(180.dp)
-                            .clip(RoundedCornerShape(16.dp)),
+                            .shadow(elevation = 16.dp, shape = RoundedCornerShape(14.dp))
+                            .clip(RoundedCornerShape(14.dp)),
                     ) {
                         if (playlist.artUrl != null) {
                             AsyncImage(
@@ -1026,8 +1120,16 @@ private fun PlaylistHeader(
 
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
+                            text = if (albumArtist != null) "ALBUM" else "PLAYLIST",
+                            style = MaterialTheme.typography.labelSmall,
+                            letterSpacing = 1.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
                             text = playlist.name,
-                            style = MaterialTheme.typography.headlineMedium,
+                            style = if (useLargeHeadline) MaterialTheme.typography.headlineLarge else MaterialTheme.typography.headlineMedium,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onBackground,
                             maxLines = 2,
@@ -1054,16 +1156,11 @@ private fun PlaylistHeader(
                             if (sources.isNotEmpty()) {
                                 sources.forEach { SourceIndicator(source = it, size = 8.dp, showLabel = true) }
                                 Text(
-                                    text = "•",
+                                    text = "\u2022",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
-                            Text(
-                                text = "\u2022",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
                             val trackCount = state.tracks.size
                             Text(
                                 text = "$trackCount track${if (trackCount != 1) "s" else ""}",
@@ -1085,9 +1182,10 @@ private fun PlaylistHeader(
                             }
                         }
                         Spacer(modifier = Modifier.height(16.dp))
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
+                        FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            itemVerticalAlignment = Alignment.CenterVertically,
                         ) {
                             BulkPlayButtonBox(
                                 modifier = Modifier.widthIn(min = 130.dp),
@@ -1112,6 +1210,9 @@ private fun PlaylistHeader(
                                 ) {
                                     IconLabel(Icons.Default.Shuffle, "Shuffle")
                                 }
+                            }
+                            if (wideExtraActions != null) {
+                                wideExtraActions()
                             }
                             IconButton(
                                 onClick = onToggleSearch,
@@ -1273,17 +1374,11 @@ private fun PlaylistHeader(
                         if (sources.isNotEmpty()) {
                             sources.forEach { SourceIndicator(source = it, size = 8.dp, showLabel = true) }
                             Text(
-                                text = "•",
+                                text = "\u2022",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
-
-                        Text(
-                            text = "\u2022",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
 
                         val trackCount = state.tracks.size
                         Text(

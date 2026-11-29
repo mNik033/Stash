@@ -93,32 +93,39 @@ internal fun MoodBrowseGrid(
     modifier: Modifier = Modifier,
     listState: LazyListState = rememberLazyListState(),
 ) {
-    // Each row of two by its key, so the rows on screen name their tiles
-    val rows = remember(moods, genres) {
-        moods.chunked(2).withIndex().associate { (i, row) -> rowKey(MOODS, i) to row } +
-            genres.chunked(2).withIndex().associate { (i, row) -> rowKey(GENRES, i) to row }
-    }
-    val report by rememberUpdatedState(onTilesVisible)
-    // Composed afresh each time the grid comes back (the field let go, Back from a tile's page), so it reports the
-    // tiles on screen again then
-    LaunchedEffect(listState, rows) {
-        snapshotFlow { listState.layoutInfo.visibleItemsInfo.flatMap { (it.key as? String)?.let(rows::get).orEmpty() } }
-            .debounce(VISIBLE_SETTLE_MS)
-            .distinctUntilChanged()
-            .collect { report(it) }
-    }
-    // Gone (the field tapped, a search typed, a tile opened): no tile is on screen, so the cover reads still waiting
-    // their turn aren't made while the user searches
-    DisposableEffect(Unit) { onDispose { report(emptyList()) } }
-    val moodsTitle = "Moods & moments"
-    val genresTitle = "Genres"
-    LazyColumn(
-        state = listState,
-        modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(bottom = bottomChromePadding(16.dp)),
-    ) {
-        tileSection(MOODS, moodsTitle, moods, covers, onOpen)
-        tileSection(GENRES, genresTitle, genres, covers, onOpen)
+    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+        val columns = when {
+            maxWidth >= 960.dp -> 4
+            maxWidth >= 640.dp -> 3
+            else -> 2
+        }
+        // Each row by its key, so the rows on screen name their tiles
+        val rows = remember(moods, genres, columns) {
+            moods.chunked(columns).withIndex().associate { (i, row) -> rowKey(MOODS, i) to row } +
+                genres.chunked(columns).withIndex().associate { (i, row) -> rowKey(GENRES, i) to row }
+        }
+        val report by rememberUpdatedState(onTilesVisible)
+        // Composed afresh each time the grid comes back (the field let go, Back from a tile's page), so it reports the
+        // tiles on screen again then
+        LaunchedEffect(listState, rows) {
+            snapshotFlow { listState.layoutInfo.visibleItemsInfo.flatMap { (it.key as? String)?.let(rows::get).orEmpty() } }
+                .debounce(VISIBLE_SETTLE_MS)
+                .distinctUntilChanged()
+                .collect { report(it) }
+        }
+        // Gone (the field tapped, a search typed, a tile opened): no tile is on screen, so the cover reads still waiting
+        // their turn aren't made while the user searches
+        DisposableEffect(Unit) { onDispose { report(emptyList()) } }
+        val moodsTitle = "Moods & moments"
+        val genresTitle = "Genres"
+        LazyColumn(
+            state = listState,
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(bottom = bottomChromePadding(16.dp)),
+        ) {
+            tileSection(MOODS, moodsTitle, moods, covers, columns, onOpen)
+            tileSection(GENRES, genresTitle, genres, covers, columns, onOpen)
+        }
     }
 }
 
@@ -127,18 +134,19 @@ private const val GENRES = "genres"
 
 private fun rowKey(section: String, index: Int) = "${section}_row_$index"
 
-/** A titled section: two tiles a row, an odd last tile half the width like the rest. Nothing when it has no tiles. */
+/** A titled section: responsive columns per row, incomplete trailing rows padded equally. Nothing when it has no tiles. */
 private fun LazyListScope.tileSection(
     section: String,
     title: String,
     tiles: List<MoodTile>,
     covers: Map<String, List<String>>,
+    columns: Int,
     onOpen: (MoodTile) -> Unit,
 ) {
     if (tiles.isEmpty()) return
     item(key = "${section}_header", contentType = "header") { SectionHeader(title = title) }
     itemsIndexed(
-        tiles.chunked(2),
+        tiles.chunked(columns),
         key = { i, _ -> rowKey(section, i) },
         contentType = { _, _ -> "tiles" },
     ) { _, row ->
@@ -154,7 +162,7 @@ private fun LazyListScope.tileSection(
                     modifier = Modifier.weight(1f),
                 )
             }
-            if (row.size == 1) Spacer(Modifier.weight(1f))
+            repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
         }
     }
     // With the header's own 12 dp, Mochy's 22 dp between a section's last tiles and the next title
