@@ -1,9 +1,12 @@
 package com.stash.core.data.di
 
 import androidx.room.Room
+import androidx.room.RoomDatabase
+import androidx.sqlite.SQLiteConnection
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
 import com.stash.core.data.db.ALL_MIGRATIONS
 import com.stash.core.data.db.StashDatabase
+import com.stash.core.data.db.reconcileFtsIfNeeded
 import com.stash.core.data.db.dao.ArtistGenreDao
 import com.stash.core.data.db.dao.ArtistImageDao
 import com.stash.core.data.db.dao.ArtistProfileCacheDao
@@ -51,6 +54,12 @@ object DesktopDatabaseModule {
             .setDriver(BundledSQLiteDriver())
             .setQueryCoroutineContext(Dispatchers.IO)
             .addMigrations(*StashDatabase.ALL_MIGRATIONS)
+            .addCallback(object : RoomDatabase.Callback() {
+                override fun onOpen(connection: SQLiteConnection) {
+                    super.onOpen(connection)
+                    reconcileFtsIfNeeded(connection)
+                }
+            })
             .build()
     }
 
@@ -175,8 +184,13 @@ object DesktopDatabaseModule {
 
     @Provides
     @Singleton
-    fun provideSharePreference(): com.stash.core.data.share.SharePreference =
-        com.stash.core.data.share.DesktopSharePreference()
+    fun provideNowPlayingPreference(impl: com.stash.core.data.prefs.DesktopNowPlayingPreference): com.stash.core.data.prefs.NowPlayingPreference =
+        impl
+
+    @Provides
+    @Singleton
+    fun provideSharePreference(impl: com.stash.core.data.share.DesktopSharePreference): com.stash.core.data.share.SharePreference =
+        impl
 
     @Provides
     @Singleton

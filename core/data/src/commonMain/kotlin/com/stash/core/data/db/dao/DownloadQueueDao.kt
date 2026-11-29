@@ -437,6 +437,22 @@ interface DownloadQueueDao {
     suspend fun pendingDiscoveryDownloads(): List<DownloadQueueEntity>
 
     /**
+     * Sync-partition rows the user explicitly requested or retried by hand (`user_requested = 1`)
+     * that are currently PENDING. Used by Desktop's unified queue processor so tapping Download
+     * or Retry on a track that already had a sync row drains cleanly instead of staying stuck.
+     */
+    @Query(
+        """
+        SELECT * FROM download_queue
+        WHERE sync_id IS NOT NULL
+          AND user_requested = 1
+          AND status = 'PENDING'
+        ORDER BY created_at ASC
+        """
+    )
+    suspend fun pendingUserRequestedSyncDownloads(): List<DownloadQueueEntity>
+
+    /**
      * Whether a discovery download is waiting to start: PENDING only. FAILED
      * rows retry whenever a drain runs for real work; starting one just for
      * them retried an unmatchable song at every app start and every sync, a

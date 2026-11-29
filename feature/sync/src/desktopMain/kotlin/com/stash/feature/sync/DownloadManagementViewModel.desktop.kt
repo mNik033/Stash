@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.stash.core.data.db.dao.DownloadManagementRow
 import com.stash.core.data.db.dao.DownloadQueueDao
+import com.stash.core.data.sync.DownloadJobRegistry
 import com.stash.core.data.sync.DownloadQueueTrigger
 import com.stash.core.model.DownloadFailureType
 import com.stash.core.model.DownloadStatus as QueueStatus
@@ -24,6 +25,7 @@ actual open class DownloadManagementViewModel(
     private val downloadQueueDao: DownloadQueueDao? = null,
     private val downloadProgressTracker: DownloadProgressTracker? = null,
     private val downloadQueueTrigger: DownloadQueueTrigger? = null,
+    private val downloadJobRegistry: DownloadJobRegistry? = null,
 ) : ViewModel() {
     private val selectedTab = MutableStateFlow(DownloadManagementTab.QUEUE)
     private val progressByTrackId = MutableStateFlow<Map<Long, DownloadProgress>>(emptyMap())
@@ -81,6 +83,9 @@ actual open class DownloadManagementViewModel(
     actual fun cancel(queueId: Long) {
         viewModelScope.launch {
             val count = downloadQueueDao?.markCancelledIfActive(queueId, System.currentTimeMillis()) ?: 0
+            if (count > 0) {
+                downloadJobRegistry?.cancel(queueId)
+            }
             message.value = if (count > 0) "Download cancelled" else "Download could not be cancelled"
         }
     }
@@ -89,7 +94,11 @@ actual open class DownloadManagementViewModel(
         viewModelScope.launch {
             val dao = downloadQueueDao ?: return@launch
             val now = System.currentTimeMillis()
-            val cancelled = dao.activeIds().count { dao.markCancelledIfActive(it, now) > 0 }
+            val cancelled = dao.activeIds().count { id ->
+                val didCancel = dao.markCancelledIfActive(id, now) > 0
+                if (didCancel) downloadJobRegistry?.cancel(id)
+                didCancel
+            }
             message.value = if (cancelled == 0) "Nothing to cancel" else "Cancelled $cancelled ${if (cancelled == 1) "download" else "downloads"}"
         }
     }
@@ -104,7 +113,7 @@ actual open class DownloadManagementViewModel(
     actual fun retry(queueId: Long) {
         viewModelScope.launch {
             if (downloadQueueDao?.atomicallyClaimForRetry(queueId) == 1) {
-                downloadQueueTrigger?.triggerDrain()
+                downloadQueueTrigger?.enqueue(queueId)
                 message.value = "Download queued"
             }
         }

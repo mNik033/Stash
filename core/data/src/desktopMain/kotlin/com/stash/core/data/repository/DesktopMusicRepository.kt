@@ -69,7 +69,61 @@ class DesktopMusicRepository @Inject constructor(
     private val sharedMixDao: SharedMixDao,
     private val stashMixRecipeDao: StashMixRecipeDao,
     private val downloadQueueTrigger: com.stash.core.data.sync.DownloadQueueTrigger,
+    private val localFileOps: com.stash.core.data.files.LocalFileOps,
+    private val downloadJobs: com.stash.core.data.sync.DownloadJobRegistry,
 ) : MusicRepository {
+
+    /**
+     * Startup fixups mirroring Android's `MusicRepositoryImpl.runMigrations()`:
+     * resets exhausted retries, clears interrupted sync records, cleans legacy seeder data,
+     * reconciles missing/corrupt downloaded files on disk, and drops orphaned sync queue rows.
+     */
+    suspend fun runStartupMigrations() {
+        downloadQueueDao.resetExhaustedRetries()
+
+        val resetSyncs = syncHistoryDao.resetStaleSyncs()
+        if (resetSyncs > 0) {
+            com.stash.core.common.Log.i("DesktopStartup", "Reset $resetSyncs stale sync record(s)")
+        }
+
+        val deletedTracks = trackDao.deleteSeederTracks()
+        val deletedPlaylists = playlistDao.deleteSeederPlaylists()
+        if (deletedTracks > 0 || deletedPlaylists > 0) {
+            com.stash.core.common.Log.i(
+                "DesktopStartup",
+                "Cleaned seeder data: $deletedTracks tracks, $deletedPlaylists playlists",
+            )
+        }
+
+        reconcileMissingDownloadedFiles()
+
+        val cancelledOrphans = downloadQueueDao.cancelDownloadsWithNoEnabledPlaylist()
+        if (cancelledOrphans > 0) {
+            com.stash.core.common.Log.i(
+                "DesktopStartup",
+                "Cancelled $cancelledOrphans orphan PENDING download(s)",
+            )
+        }
+    }
+
+    private suspend fun reconcileMissingDownloadedFiles() {
+        val refs = trackDao.getDownloadedFileRefs()
+        if (refs.isEmpty()) return
+
+        val result = classifyDownloadedRefs(refs) {
+            localFileOps.classify(it, com.stash.core.common.constants.StashConstants.MIN_PLAYABLE_LOCAL_BYTES)
+        }
+        if (result.resetIds.isEmpty()) return
+
+        result.junkPaths.forEach { localFileOps.delete(it) }
+        trackDao.resetMissingFiles(result.checkedPaths)
+        trackDao.bulkResetPathlessDownloads(result.resetIds.filter { it !in result.checkedPaths })
+        com.stash.core.common.Log.i(
+            "DesktopStartup",
+            "Download integrity: scanned ${refs.size} rows, reset ${result.resetIds.size} unusable " +
+                "(junkDeleted=${result.junkPaths.size}, nullPath=${result.nullPath})",
+        )
+    }
 
     private val _trackDeletions = MutableSharedFlow<Long>(replay = 0, extraBufferCapacity = 64)
     override val trackDeletions: SharedFlow<Long> = _trackDeletions.asSharedFlow()
@@ -353,7 +407,9 @@ class DesktopMusicRepository @Inject constructor(
         }
 
         val existingId = downloadQueueDao.getByTrackId(trackId)?.id
-        val queueId = existingId?.takeIf { downloadQueueDao.requeueForTap(it) == 1 }
+        val reuse = existingId?.let { requeueTappedRow(it) }
+        if (reuse == TapRequeue.DOWNLOADING) return DownloadRequestResult.QUEUED
+        val queueId = existingId?.takeIf { reuse == TapRequeue.REQUEUED }
             ?: downloadQueueDao.insert(
                 com.stash.core.data.db.entity.DownloadQueueEntity(
                     trackId = trackId,
@@ -363,8 +419,27 @@ class DesktopMusicRepository @Inject constructor(
                     userRequested = true,
                 )
             )
-        downloadQueueTrigger.triggerDrain()
+        downloadQueueTrigger.enqueue(queueId)
         return DownloadRequestResult.QUEUED
+    }
+
+    private enum class TapRequeue { DOWNLOADING, REQUEUED, GONE }
+
+    /**
+     * Resets a tapped song's queue row to PENDING unless a live download job in this process is
+     * actively downloading it (in which case we only mark `user_requested = 1` and let it finish).
+     * Mirrors Android's `MusicRepositoryImpl.requeueTappedRow`.
+     */
+    private suspend fun requeueTappedRow(queueId: Long): TapRequeue = downloadJobs.withClaimsHeld {
+        when {
+            downloadJobs.isLive(queueId) &&
+                downloadQueueDao.getStatusById(queueId) == DownloadStatus.IN_PROGRESS -> {
+                downloadQueueDao.markUserRequested(queueId)
+                TapRequeue.DOWNLOADING
+            }
+            downloadQueueDao.requeueForTap(queueId) == 1 -> TapRequeue.REQUEUED
+            else -> TapRequeue.GONE
+        }
     }
     override suspend fun downloadWaitReason(trackId: Long): DownloadWaitReason? =
         downloadQueueDao.getByTrackId(trackId)
@@ -379,9 +454,13 @@ class DesktopMusicRepository @Inject constructor(
     }
 
     override suspend fun queueDownloadsForPlaylist(playlistId: Long, background: Boolean): Int {
+        val moved = if (streamingPreference.current()) downloadQueueDao.moveSyncRowsToDiscovery(playlistId) else 0
         val tracks = trackDao.getByPlaylist(playlistId, includeStreamable = true).first()
-        val candidates = tracks.filter { !it.isDownloaded && !it.matchDismissed }
-        if (candidates.isEmpty()) return 0
+        val candidates = tracks.filter { !it.isDownloaded && !it.matchDismissed && !it.soundCloudPreview }
+        if (candidates.isEmpty()) {
+            if (moved > 0) downloadQueueTrigger.triggerDrain()
+            return moved
+        }
 
         val entries = candidates.mapNotNull { entity ->
             if (downloadQueueDao.hasRowToLeaveAlone(entity.id)) return@mapNotNull null
@@ -390,25 +469,41 @@ class DesktopMusicRepository @Inject constructor(
                 syncId = null,
                 searchQuery = "${entity.artist} - ${entity.title}",
                 youtubeUrl = entity.youtubeId?.let { "https://music.youtube.com/watch?v=$it" },
-                userRequested = true,
+                userRequested = false,
             )
         }
         if (entries.isNotEmpty()) {
             downloadQueueDao.insertAll(entries)
+        }
+        if (moved > 0 || entries.isNotEmpty()) {
             downloadQueueTrigger.triggerDrain()
         }
-        return entries.size
+        return moved + entries.size
     }
     override suspend fun queueKeptPlaylists(manualSync: Boolean): Int {
+        runCatching { downloadQueueDao.cancelLeftoverDiscoveryDownloads() }
         val playlistIds = playlistDao.getKeepOfflinePlaylistIds()
         var total = 0
         for (id in playlistIds) {
             total += queueDownloadsForPlaylist(id, background = false)
         }
+        if (total > 0 || downloadQueueDao.hasPendingDiscoveryDownload()) {
+            downloadQueueTrigger.triggerDrain()
+        }
         return total
     }
     override suspend fun resumeWaitingDownloads(tap: Boolean) {
-        downloadQueueTrigger.triggerDrain()
+        runCatching {
+            val dropped = downloadQueueDao.cancelLeftoverDiscoveryDownloads()
+            if (dropped > 0) {
+                com.stash.core.common.Log.i("DesktopMusicRepo", "Cancelled $dropped leftover download(s)")
+            }
+        }
+        if (downloadQueueDao.hasPendingDiscoveryDownload() ||
+            downloadQueueDao.pendingUserRequestedSyncDownloads().isNotEmpty()
+        ) {
+            downloadQueueTrigger.triggerDrain()
+        }
     }
 
     override suspend fun setPlaylistDownload(playlistId: Long, on: Boolean) {
@@ -487,7 +582,8 @@ class DesktopMusicRepository @Inject constructor(
     }
 
     override suspend fun cleanOrphanedMixTracks(): Int = 0
-    override suspend fun cancelPendingDownloadsForSource(source: String): Int = 0
+    override suspend fun cancelPendingDownloadsForSource(source: String): Int =
+        downloadQueueDao.cancelDownloadsForSource(source)
 
     override suspend fun createPlaylist(name: String): Long =
         playlistDao.insert(

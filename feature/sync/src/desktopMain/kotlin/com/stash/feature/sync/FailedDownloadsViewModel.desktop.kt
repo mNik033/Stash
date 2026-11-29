@@ -47,7 +47,7 @@ actual open class FailedDownloadsViewModel(
     actual fun retry(queueId: Long) {
         viewModelScope.launch {
             val claimed = downloadQueueDao?.atomicallyClaimForRetry(queueId) ?: 0
-            if (claimed == 1) downloadQueueTrigger?.triggerDrain()
+            if (claimed == 1) downloadQueueTrigger?.enqueue(queueId)
         }
     }
 

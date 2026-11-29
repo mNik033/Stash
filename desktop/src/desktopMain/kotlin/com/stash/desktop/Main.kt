@@ -10,7 +10,6 @@ import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.WindowState
 import androidx.compose.ui.window.application
 import com.stash.core.ui.theme.StashTheme
-import com.stash.data.download.YtCookieFiles
 import com.stash.desktop.di.DaggerDesktopComponent
 import com.stash.desktop.ui.DesktopScaffold
 import com.sun.jna.Library
@@ -47,11 +46,8 @@ fun main() {
         val appScope = remember { CoroutineScope(SupervisorJob() + Dispatchers.IO) }
         val component = remember {
             val comp = DaggerDesktopComponent.create()
-            runCatching {
-                YtCookieFiles.sweep(comp.appPaths().noBackupFilesDir)
-            }
-            runCatching {
-                comp.downloadQueueProcessor().triggerDrain()
+            appScope.launch {
+                comp.startupRecovery().run()
             }
             runCatching {
                 val fetcher = comp.losslessConfigFetcher()

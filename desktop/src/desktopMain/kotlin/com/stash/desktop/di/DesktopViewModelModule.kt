@@ -158,10 +158,12 @@ object DesktopViewModelModule {
         database: StashDatabase,
         progressTracker: DownloadProgressTracker,
         trigger: DownloadQueueTrigger,
+        downloadJobRegistry: com.stash.core.data.sync.DownloadJobRegistry,
     ): DownloadManagementViewModel = DownloadManagementViewModel(
         downloadQueueDao = database.downloadQueueDao(),
         downloadProgressTracker = progressTracker,
         downloadQueueTrigger = trigger,
+        downloadJobRegistry = downloadJobRegistry,
     )
 
     @Provides

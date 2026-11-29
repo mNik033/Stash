@@ -1,44 +1,101 @@
 package com.stash.core.data.prefs
 
+import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
+import androidx.datastore.preferences.core.longPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import com.stash.core.common.platform.AppPaths
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import java.io.File
 import javax.inject.Inject
 import javax.inject.Singleton
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.asStateFlow
 
 @Singleton
-class DesktopLyricsPreference @Inject constructor() : LyricsPreference {
-    private val _liveBarEnabled = MutableStateFlow(false)
-    override val liveBarEnabled: Flow<Boolean> = _liveBarEnabled.asStateFlow()
-    override suspend fun setLiveBarEnabled(value: Boolean) { _liveBarEnabled.value = value }
+class DesktopLyricsPreference @Inject constructor(
+    appPaths: AppPaths,
+) : LyricsPreference {
 
-    private val _sourcePreference = MutableStateFlow(LyricsSourcePreference.APPLE_MUSIC)
-    override val sourcePreference: Flow<LyricsSourcePreference> = _sourcePreference.asStateFlow()
-    override suspend fun setSourcePreference(value: LyricsSourcePreference) { _sourcePreference.value = value }
+    private val dataStore = PreferenceDataStoreFactory.create(
+        corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() },
+        produceFile = {
+            File(appPaths.filesDir, "datastore/lyrics_preference.preferences_pb").apply {
+                parentFile?.mkdirs()
+            }
+        },
+    )
 
-    private val outputOffsets = java.util.concurrent.ConcurrentHashMap<String, MutableStateFlow<Long>>()
-    override fun outputOffsetMs(outputKey: String): Flow<Long> =
-        outputOffsets.computeIfAbsent(outputKey) { MutableStateFlow(0L) }.asStateFlow()
-    override suspend fun setOutputOffsetMs(outputKey: String, offsetMs: Long) {
-        outputOffsets.computeIfAbsent(outputKey) { MutableStateFlow(0L) }.value = offsetMs
+    private val liveBarKey = booleanPreferencesKey("live_bar_enabled")
+    private val sourceKey = stringPreferencesKey("lyrics_source_preference")
+    private val bulkFetchCursorKey = longPreferencesKey("bulk_fetch_cursor")
+    private val ttmlUpgradeCursorKey = longPreferencesKey("ttml_upgrade_cursor")
+    private val recheckCursorKey = longPreferencesKey("library_recheck_cursor")
+    private val recheckFinishedAtKey = longPreferencesKey("library_recheck_finished_at")
+
+    override val liveBarEnabled: Flow<Boolean> = dataStore.data.map { prefs ->
+        prefs[liveBarKey] ?: false
     }
 
-    private val _bulkFetchCursor = MutableStateFlow(0L)
-    override val bulkFetchCursor: Flow<Long> = _bulkFetchCursor.asStateFlow()
-    override suspend fun setBulkFetchCursor(trackId: Long) { _bulkFetchCursor.value = trackId }
+    override suspend fun setLiveBarEnabled(value: Boolean) {
+        dataStore.edit { it[liveBarKey] = value }
+    }
 
-    private val _ttmlUpgradeCursor = MutableStateFlow(0L)
-    override val ttmlUpgradeCursor: Flow<Long> = _ttmlUpgradeCursor.asStateFlow()
-    override suspend fun setTtmlUpgradeCursor(trackId: Long) { _ttmlUpgradeCursor.value = trackId }
+    override val sourcePreference: Flow<LyricsSourcePreference> = dataStore.data.map { prefs ->
+        prefs[sourceKey]?.let { stored ->
+            runCatching { LyricsSourcePreference.valueOf(stored) }.getOrNull()
+        } ?: LyricsSourcePreference.APPLE_MUSIC
+    }
 
-    private val _recheckCursor = MutableStateFlow(0L)
-    override val recheckCursor: Flow<Long> = _recheckCursor.asStateFlow()
-    override suspend fun setRecheckCursor(trackId: Long) { _recheckCursor.value = trackId }
+    override suspend fun setSourcePreference(value: LyricsSourcePreference) {
+        dataStore.edit { it[sourceKey] = value.name }
+    }
 
-    private val _recheckFinishedAt = MutableStateFlow<Long?>(null)
-    override val recheckFinishedAt: Flow<Long?> = _recheckFinishedAt.asStateFlow()
+    override fun outputOffsetMs(outputKey: String): Flow<Long> {
+        val key = outputOffsetKey(outputKey)
+        return dataStore.data.map { it[key] ?: 0L }.distinctUntilChanged()
+    }
+
+    override suspend fun setOutputOffsetMs(outputKey: String, offsetMs: Long) {
+        val key = outputOffsetKey(outputKey)
+        dataStore.edit { prefs ->
+            if (offsetMs == 0L) {
+                prefs.remove(key)
+            } else {
+                prefs[key] = offsetMs
+            }
+        }
+    }
+
+    private fun outputOffsetKey(outputKey: String) = longPreferencesKey("output_offset_ms:$outputKey")
+
+    override val bulkFetchCursor: Flow<Long> = dataStore.data.map { it[bulkFetchCursorKey] ?: 0L }
+
+    override suspend fun setBulkFetchCursor(trackId: Long) {
+        dataStore.edit { it[bulkFetchCursorKey] = trackId }
+    }
+
+    override val ttmlUpgradeCursor: Flow<Long> = dataStore.data.map { it[ttmlUpgradeCursorKey] ?: 0L }
+
+    override suspend fun setTtmlUpgradeCursor(trackId: Long) {
+        dataStore.edit { it[ttmlUpgradeCursorKey] = trackId }
+    }
+
+    override val recheckCursor: Flow<Long> = dataStore.data.map { it[recheckCursorKey] ?: 0L }
+
+    override suspend fun setRecheckCursor(trackId: Long) {
+        dataStore.edit { it[recheckCursorKey] = trackId }
+    }
+
+    override val recheckFinishedAt: Flow<Long?> = dataStore.data.map { it[recheckFinishedAtKey] }
+
     override suspend fun finishRecheck(atMs: Long) {
-        _recheckCursor.value = 0L
-        _recheckFinishedAt.value = atMs
+        dataStore.edit {
+            it.remove(recheckCursorKey)
+            it[recheckFinishedAtKey] = atMs
+        }
     }
 }

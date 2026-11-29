@@ -78,6 +78,7 @@ interface DesktopComponent {
     fun lyricsRepository(): com.stash.data.lyrics.LyricsRepository
     fun likeCoordinator(): com.stash.core.data.social.LikeCoordinator
     fun downloadQueueProcessor(): DesktopDownloadQueueProcessor
+    fun startupRecovery(): com.stash.desktop.DesktopStartupRecovery
     fun streamingPreference(): com.stash.core.data.prefs.StreamingPreference
     fun qualityPreference(): com.stash.core.data.prefs.QualityPreference
     fun qbdlxCredentialStore(): com.stash.data.download.lossless.qbdlx.QbdlxCredentialStore
