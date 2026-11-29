@@ -74,6 +74,7 @@ kotlin {
 dependencies {
     kspAndroid(libs.hilt.android.compiler)
     kspAndroid(libs.hilt.work.compiler)
+    kspDesktop(libs.dagger.compiler)
 
     testImplementation(project(":core:ui"))
     testImplementation(project(":core:model"))

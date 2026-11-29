@@ -36,6 +36,7 @@ kotlin {
 
 dependencies {
     kspAndroid(libs.hilt.android.compiler)
+    kspDesktop(libs.dagger.compiler)
 
     testImplementation("junit:junit:4.13.2")
     testImplementation(libs.truth)
