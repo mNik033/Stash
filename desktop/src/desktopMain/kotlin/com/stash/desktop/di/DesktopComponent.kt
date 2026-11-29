@@ -11,6 +11,7 @@ import com.stash.core.media.PlayerRepository
 import com.stash.core.media.di.DesktopMediaModule
 import com.stash.core.media.engine.PlaybackEngine
 import com.stash.core.network.di.DesktopNetworkModule
+import com.stash.data.cloud.di.DesktopCloudModule
 import com.stash.data.download.DesktopDownloadQueueProcessor
 import com.stash.data.download.di.DesktopDownloadModule
 import com.stash.data.lyrics.di.DesktopLyricsModule
@@ -40,6 +41,7 @@ import javax.inject.Singleton
         DesktopLyricsModule::class,
         DesktopSpotifyDataModule::class,
         DesktopYTMusicDataModule::class,
+        DesktopCloudModule::class,
         DesktopLibraryModule::class,
         DesktopSearchModule::class,
         DesktopHomeModule::class,
@@ -59,6 +61,8 @@ interface DesktopComponent {
     fun macOsMediaControls(): MacOsMediaControls
     fun tokenManager(): TokenManager
     fun okHttpClient(): OkHttpClient
+    fun desktopCloudLibrary(): com.stash.data.cloud.DesktopCloudLibrary
+    fun cloudLinkResolver(): com.stash.data.cloud.playback.CloudLinkResolver
 
     fun homeViewModel(): com.stash.feature.home.HomeViewModel
     fun homeShelvesViewModel(): com.stash.feature.home.shelves.HomeShelvesViewModel
@@ -78,6 +82,15 @@ interface DesktopComponent {
     fun shareMixViewModelFactory(): DesktopShareMixViewModelFactory
     fun albumDetailViewModelFactory(): DesktopAlbumDetailViewModelFactory
     fun artistDetailViewModelFactory(): DesktopArtistDetailViewModelFactory
+    fun yourListeningViewModel(): com.stash.feature.listening.YourListeningViewModel
+    fun lastFmPastRecapsViewModel(): com.stash.feature.listening.recap.lastfm.LastFmPastRecapsViewModel
+    fun listeningViewModelFactory(): DesktopListeningViewModelFactory
+    fun communityViewModel(): com.stash.feature.community.CommunityViewModel
+    fun communityHostViewModel(): com.stash.feature.community.CommunityHostViewModel
+    fun communityPickerViewModel(): com.stash.feature.community.CommunityPickerViewModel
+    fun postComposerViewModel(): com.stash.feature.community.PostComposerViewModel
+    fun communityPostViewModelFactory(): DesktopCommunityPostViewModelFactory
+    fun desktopRecordViewModel(): com.stash.feature.record.desktop.DesktopRecordViewModel
     fun lyricsRepository(): com.stash.data.lyrics.LyricsRepository
     fun likeCoordinator(): com.stash.core.data.social.LikeCoordinator
     fun downloadQueueProcessor(): DesktopDownloadQueueProcessor

@@ -186,6 +186,14 @@ sealed interface DesktopScreen {
     data class MixBrowse(val rail: com.stash.feature.home.MixRail) : DesktopScreen
     data class PlaylistBrowse(val genre: String) : DesktopScreen
     data class MixBuilder(val recipeId: Long? = null) : DesktopScreen
+    data class ListeningStats(val range: String? = null) : DesktopScreen
+    data class ListeningHistory(val day: Long? = null) : DesktopScreen
+    data class ListeningTop(val kind: String, val range: String) : DesktopScreen
+    data class ListeningRecap(val kind: String, val year: Int, val month: Int, val source: String = "stash") : DesktopScreen
+    data class Community(val mine: Boolean = false) : DesktopScreen
+    data class CommunityPost(val postId: String) : DesktopScreen
+    data class Record(val initialTab: Int = 0) : DesktopScreen
+    data class RecordMix(val mixId: String) : DesktopScreen
 }
 
 @Composable
@@ -206,7 +214,15 @@ fun DesktopScaffold(
     val activeNavTab = when (currentScreen) {
         DesktopScreen.Home,
         is DesktopScreen.MixBrowse,
-        is DesktopScreen.PlaylistBrowse -> DesktopNavTab.Home
+        is DesktopScreen.PlaylistBrowse,
+        is DesktopScreen.ListeningStats,
+        is DesktopScreen.ListeningHistory,
+        is DesktopScreen.ListeningTop,
+        is DesktopScreen.ListeningRecap,
+        is DesktopScreen.Community,
+        is DesktopScreen.CommunityPost,
+        is DesktopScreen.Record,
+        is DesktopScreen.RecordMix -> DesktopNavTab.Home
         DesktopScreen.Library,
         is DesktopScreen.PlaylistDetail,
         is DesktopScreen.AlbumDetail,
@@ -237,8 +253,12 @@ fun DesktopScaffold(
         }
     }
 
+    val appSnackbar = com.stash.core.ui.components.rememberAppSnackbar(snackbarHostState)
+    val communityPosting = com.stash.feature.community.rememberCommunityPosting()
+
     // Provide ViewModel CompositionLocals so screens can find their ViewModel
     CompositionLocalProvider(
+        com.stash.core.ui.components.LocalAppSnackbar provides appSnackbar,
         LocalLibraryViewModel provides remember { component.libraryViewModel() },
         LocalAllSongsViewModel provides remember { component.allSongsViewModel() },
         LocalSearchViewModel provides remember { component.searchViewModel() },
@@ -249,7 +269,21 @@ fun DesktopScaffold(
         LocalFailedMatchesViewModel provides remember { component.failedMatchesViewModel() },
         LocalShareMixViewModel provides remember { { playlistId -> component.shareMixViewModelFactory().create(playlistId) } },
         com.stash.feature.home.LocalPlaylistBrowseViewModelFactory provides remember { { genre -> component.playlistBrowseViewModel(genre) } },
+        com.stash.feature.listening.LocalYourListeningViewModel provides remember { component.yourListeningViewModel() },
+        com.stash.feature.listening.LocalLastFmPastRecapsViewModel provides remember { component.lastFmPastRecapsViewModel() },
+        com.stash.feature.listening.LocalListeningToastHandler provides remember(snackbarHostState) {
+            { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } }
+        },
+        com.stash.feature.community.LocalCommunityViewModel provides remember { component.communityViewModel() },
+        com.stash.feature.community.LocalCommunityHostViewModel provides remember { component.communityHostViewModel() },
+        com.stash.feature.community.LocalCommunityPickerViewModel provides remember { component.communityPickerViewModel() },
+        com.stash.feature.community.LocalPostComposerViewModel provides remember { component.postComposerViewModel() },
+        com.stash.feature.record.desktop.LocalDesktopRecordViewModel provides remember { component.desktopRecordViewModel() },
     ) {
+        com.stash.feature.community.CommunityPostingHost(
+            posting = communityPosting,
+            onSeeMyPosts = { backStack.add(DesktopScreen.Community(mine = true)) },
+        ) {
         Box(modifier = modifier.fillMaxSize()) {
             Column(
                 modifier = Modifier
@@ -370,6 +404,50 @@ fun DesktopScaffold(
                                         },
                                         onNavigateToMixBuilder = { recipeId ->
                                             backStack.add(DesktopScreen.MixBuilder(recipeId))
+                                        },
+                                        communitySection = {
+                                            com.stash.feature.community.CommunitySection(
+                                                onOpenPost = { postId ->
+                                                    backStack.add(DesktopScreen.CommunityPost(postId))
+                                                },
+                                                onSeeAll = {
+                                                    backStack.add(DesktopScreen.Community(mine = false))
+                                                },
+                                                onPost = communityPosting.pick,
+                                            )
+                                        },
+                                        yourListeningSection = {
+                                            com.stash.feature.listening.YourListeningSection(
+                                                onOpenHistory = {
+                                                    backStack.add(DesktopScreen.ListeningHistory())
+                                                },
+                                                onOpenStats = { range ->
+                                                    backStack.add(DesktopScreen.ListeningStats(range))
+                                                },
+                                                onOpenTop = { kind, range ->
+                                                    backStack.add(DesktopScreen.ListeningTop(kind, range))
+                                                },
+                                                onOpenRecap = { kind, year, month ->
+                                                    backStack.add(DesktopScreen.ListeningRecap(kind, year, month))
+                                                },
+                                            )
+                                        },
+                                        yourRecordSection = {
+                                            com.stash.feature.record.desktop.DesktopYourRecordSection(
+                                                onOpenRecord = {
+                                                    backStack.add(DesktopScreen.Record(initialTab = 0))
+                                                },
+                                            )
+                                        },
+                                        recordMixesSection = {
+                                            com.stash.feature.record.desktop.DesktopRecordMixesSection(
+                                                onOpenMix = { mixId ->
+                                                    backStack.add(DesktopScreen.RecordMix(mixId))
+                                                },
+                                                onShowAll = {
+                                                    backStack.add(DesktopScreen.Record(initialTab = 1))
+                                                },
+                                            )
                                         },
                                     )
                                 }
@@ -718,6 +796,156 @@ fun DesktopScaffold(
                                 )
                             }
                         }
+                        is DesktopScreen.ListeningStats -> {
+                            val statsVm = remember(screen.range) {
+                                component.listeningViewModelFactory().createStats(screen.range)
+                            }
+                            DisposableEffect(statsVm) {
+                                onDispose { statsVm.viewModelScope.cancel() }
+                            }
+                            CompositionLocalProvider(com.stash.feature.listening.LocalListeningStatsViewModel provides statsVm) {
+                                com.stash.feature.listening.stats.ListeningStatsScreen(
+                                    onBack = {
+                                        if (backStack.size > 1) backStack.removeAt(backStack.lastIndex)
+                                    },
+                                    onOpenHistory = { day ->
+                                        backStack.add(DesktopScreen.ListeningHistory(day))
+                                    },
+                                    onOpenTop = { kind, range ->
+                                        backStack.add(DesktopScreen.ListeningTop(kind, range))
+                                    },
+                                    onOpenArtist = { artistName ->
+                                        backStack.add(DesktopScreen.ArtistDetail(artistName))
+                                    },
+                                    onOpenAlbum = { album, artist ->
+                                        backStack.add(DesktopScreen.AlbumDetail("", album, null, artist))
+                                    },
+                                    onOpenRecap = { kind, year, month ->
+                                        backStack.add(DesktopScreen.ListeningRecap(kind, year, month, "stash"))
+                                    },
+                                    onOpenLastFmRecap = { kind, year, month ->
+                                        backStack.add(DesktopScreen.ListeningRecap(kind, year, month, "lastfm"))
+                                    },
+                                )
+                            }
+                        }
+                        is DesktopScreen.ListeningHistory -> {
+                            val historyVm = remember(screen.day) {
+                                component.listeningViewModelFactory().createHistory(screen.day)
+                            }
+                            DisposableEffect(historyVm) {
+                                onDispose { historyVm.viewModelScope.cancel() }
+                            }
+                            CompositionLocalProvider(com.stash.feature.listening.LocalHistoryViewModel provides historyVm) {
+                                com.stash.feature.listening.history.HistoryScreen(
+                                    onBack = {
+                                        if (backStack.size > 1) backStack.removeAt(backStack.lastIndex)
+                                    },
+                                )
+                            }
+                        }
+                        is DesktopScreen.ListeningTop -> {
+                            val topVm = remember(screen.kind, screen.range) {
+                                component.listeningViewModelFactory().createTop(screen.kind, screen.range)
+                            }
+                            DisposableEffect(topVm) {
+                                onDispose { topVm.viewModelScope.cancel() }
+                            }
+                            CompositionLocalProvider(com.stash.feature.listening.LocalTopViewModel provides topVm) {
+                                com.stash.feature.listening.top.TopScreen(
+                                    onBack = {
+                                        if (backStack.size > 1) backStack.removeAt(backStack.lastIndex)
+                                    },
+                                    onOpenArtist = { artistName ->
+                                        backStack.add(DesktopScreen.ArtistDetail(artistName))
+                                    },
+                                    onOpenAlbum = { album, artist ->
+                                        backStack.add(DesktopScreen.AlbumDetail("", album, null, artist))
+                                    },
+                                )
+                            }
+                        }
+                        is DesktopScreen.ListeningRecap -> {
+                            val recapVm = remember(screen.kind, screen.year, screen.month, screen.source) {
+                                component.listeningViewModelFactory().createRecap(
+                                    kind = screen.kind,
+                                    year = screen.year,
+                                    month = screen.month,
+                                    source = screen.source,
+                                )
+                            }
+                            DisposableEffect(recapVm) {
+                                onDispose { recapVm.viewModelScope.cancel() }
+                            }
+                            CompositionLocalProvider(com.stash.feature.listening.LocalRecapViewModel provides recapVm) {
+                                com.stash.feature.listening.recap.RecapScreen(
+                                    onClose = {
+                                        if (backStack.size > 1) backStack.removeAt(backStack.lastIndex)
+                                    },
+                                    onOpenLastFmSettings = {
+                                        backStack.add(DesktopScreen.Settings)
+                                    },
+                                )
+                            }
+                        }
+                        is DesktopScreen.Community -> {
+                            com.stash.feature.community.CommunityScreen(
+                                mine = screen.mine,
+                                onBack = {
+                                    if (backStack.size > 1) backStack.removeAt(backStack.lastIndex)
+                                },
+                                onOpenPost = { postId ->
+                                    backStack.add(DesktopScreen.CommunityPost(postId))
+                                },
+                                onPost = communityPosting.pick,
+                            )
+                        }
+                        is DesktopScreen.CommunityPost -> {
+                            val postVm = remember(screen.postId) {
+                                component.communityPostViewModelFactory().create(screen.postId)
+                            }
+                            DisposableEffect(postVm) {
+                                onDispose { postVm.viewModelScope.cancel() }
+                            }
+                            CompositionLocalProvider(com.stash.feature.community.LocalCommunityPostViewModel provides postVm) {
+                                com.stash.feature.community.CommunityPostScreen(
+                                    onBack = {
+                                        if (backStack.size > 1) backStack.removeAt(backStack.lastIndex)
+                                    },
+                                    onOpenPlaylist = { playlistId ->
+                                        backStack.add(DesktopScreen.PlaylistDetail(playlistId))
+                                    },
+                                    onOpenPost = { postId ->
+                                        backStack.add(DesktopScreen.CommunityPost(postId))
+                                    },
+                                    onOpenArtist = { id, name, avatarUrl ->
+                                        backStack.add(DesktopScreen.ArtistProfile(id, name, avatarUrl))
+                                    },
+                                )
+                            }
+                        }
+                        is DesktopScreen.Record -> {
+                            com.stash.feature.record.desktop.DesktopRecordScreen(
+                                initialTab = screen.initialTab,
+                                onBack = {
+                                    if (backStack.size > 1) backStack.removeAt(backStack.lastIndex)
+                                },
+                                onOpenMix = { mixId ->
+                                    backStack.add(DesktopScreen.RecordMix(mixId))
+                                },
+                            )
+                        }
+                        is DesktopScreen.RecordMix -> {
+                            com.stash.feature.record.desktop.DesktopRecordMixScreen(
+                                mixId = screen.mixId,
+                                onBack = {
+                                    if (backStack.size > 1) backStack.removeAt(backStack.lastIndex)
+                                },
+                                onOpenPlaylist = { playlistId ->
+                                    backStack.add(DesktopScreen.PlaylistDetail(playlistId))
+                                },
+                            )
+                        }
                     }
                 }
 
@@ -831,6 +1059,7 @@ fun DesktopScaffold(
                 .align(Alignment.BottomCenter)
                 .padding(bottom = 96.dp),
         )
+        }
     }
 }
 }

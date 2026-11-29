@@ -70,8 +70,12 @@ kotlin {
                 implementation(project(":data:lyrics"))
                 implementation(project(":data:download"))
                 implementation(project(":data:soundcloud"))
+                implementation(project(":data:cloud"))
 
                 implementation(project(":feature:home"))
+                implementation(project(":feature:listening"))
+                implementation(project(":feature:community"))
+                implementation(project(":feature:record"))
                 implementation(project(":feature:nowplaying"))
                 implementation(project(":feature:library"))
                 implementation(project(":feature:search"))

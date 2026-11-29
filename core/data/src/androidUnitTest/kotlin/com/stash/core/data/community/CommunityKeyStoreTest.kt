@@ -38,14 +38,14 @@ class CommunityKeyStoreTest {
 
     // One test for the whole life of the key: the DataStore instance outlives a single test.
     @Test fun `the key is made on first use and reused after, and reads never make one`() = runTest {
-        val store = CommunityKeyStore(context)
+        val store = CommunityKeyStore(CommunityDataStoreProvider(context))
         assertThat(store.existingKey()).isNull()
         // Separate instances: only DataStore's one-at-a-time edits can make them agree.
-        val keys = List(8) { async(Dispatchers.IO) { CommunityKeyStore(context).key() } }.awaitAll()
+        val keys = List(8) { async(Dispatchers.IO) { CommunityKeyStore(CommunityDataStoreProvider(context)).key() } }.awaitAll()
         assertThat(keys.toSet()).hasSize(1)
         val key = keys[0]
         assertThat(store.key()).isEqualTo(key)
         assertThat(store.existingKey()).isEqualTo(key)
-        assertThat(CommunityKeyStore(context).key()).isEqualTo(key)
+        assertThat(CommunityKeyStore(CommunityDataStoreProvider(context)).key()).isEqualTo(key)
     }
 }

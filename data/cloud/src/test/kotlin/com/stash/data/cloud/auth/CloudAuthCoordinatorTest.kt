@@ -48,7 +48,7 @@ class CloudAuthCoordinatorTest {
     private val store = MemoryStore()
     private val auths = mapOf<CloudProvider, ProviderAuth>(CloudProvider.DROPBOX to FakeAuth())
     private val coordinator = CloudAuthCoordinator(
-        ApplicationProvider.getApplicationContext(), auths, CloudTokenManager(store, auths), db.cloudDao(),
+        PrefsCloudPendingAuthStore(ApplicationProvider.getApplicationContext()), auths, CloudTokenManager(store, auths), db.cloudDao(),
     )
 
     @After fun tearDown() = db.close()

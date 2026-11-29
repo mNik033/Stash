@@ -26,6 +26,7 @@ kotlin {
             implementation(project(":data:soundcloud"))
             implementation(project(":data:download"))
             implementation(project(":data:ytmusic"))
+            implementation(project(":data:cloud"))
 
             implementation(libs.kotlinx.coroutines.core)
             implementation(libs.kotlinx.serialization.json)
@@ -34,8 +35,6 @@ kotlin {
             implementation(libs.dagger)
         }
         androidMain.dependencies {
-            implementation(project(":data:cloud"))
-
             // Media3
             implementation(libs.media3.exoplayer)
             implementation(libs.media3.exoplayer.dash)

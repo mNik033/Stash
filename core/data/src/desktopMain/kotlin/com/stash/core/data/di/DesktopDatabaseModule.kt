@@ -175,6 +175,17 @@ object DesktopDatabaseModule {
 
     @Provides
     @Singleton
+    fun provideArtistGenreRefreshTrigger(
+        impl: com.stash.core.data.genre.DesktopArtistGenreRefreshTrigger,
+    ): com.stash.core.data.genre.ArtistGenreRefreshTrigger = impl
+
+    @Provides
+    @Singleton
+    fun provideLastFmRecapDebugUser(): com.stash.core.data.lastfm.recap.LastFmRecapDebugUser =
+        com.stash.core.data.lastfm.recap.LastFmRecapDebugUser.None
+
+    @Provides
+    @Singleton
     fun provideSpotifySyncModeProvider(
         impl: com.stash.core.data.sync.DesktopSyncPreferences,
     ): com.stash.core.data.sync.SpotifySyncModeProvider = impl

@@ -240,6 +240,62 @@ object DesktopViewModelModule {
 
     @Provides
     @Singleton
+    fun provideCommunityViewModel(
+        repository: com.stash.core.data.community.CommunityRepository,
+        chartPlayer: com.stash.feature.community.CommunityChartPlayer,
+    ): com.stash.feature.community.CommunityViewModel = com.stash.feature.community.CommunityViewModel(
+        repository = repository,
+        chartPlayer = chartPlayer,
+    )
+
+    @Provides
+    @Singleton
+    fun provideCommunityHostViewModel(
+        homeSections: com.stash.core.data.prefs.HomeSectionsPreference,
+    ): com.stash.feature.community.CommunityHostViewModel = com.stash.feature.community.CommunityHostViewModel(
+        homeSections = homeSections,
+    )
+
+    @Provides
+    @Singleton
+    fun provideCommunityPickerViewModel(
+        musicRepository: MusicRepository,
+        repository: com.stash.core.data.community.CommunityRepository,
+    ): com.stash.feature.community.CommunityPickerViewModel = com.stash.feature.community.CommunityPickerViewModel(
+        musicRepository = musicRepository,
+        repository = repository,
+    )
+
+    @Provides
+    @Singleton
+    fun providePostComposerViewModel(
+        repository: com.stash.core.data.community.CommunityRepository,
+    ): com.stash.feature.community.PostComposerViewModel = com.stash.feature.community.PostComposerViewModel(
+        repository = repository,
+    )
+
+    @Provides
+    @Singleton
+    fun provideCommunityPostViewModelFactory(
+        repository: com.stash.core.data.community.CommunityRepository,
+        sharedMixRepository: SharedMixRepository,
+        musicRepository: MusicRepository,
+        playerRepository: PlayerRepository,
+        likeCoordinator: com.stash.core.data.social.LikeCoordinator,
+        ytMusicApiClient: YTMusicApiClient,
+        listenTracker: com.stash.feature.community.CommunityListenTracker,
+    ): DesktopCommunityPostViewModelFactory = DesktopCommunityPostViewModelFactory(
+        repository = repository,
+        sharedMixRepository = sharedMixRepository,
+        musicRepository = musicRepository,
+        playerRepository = playerRepository,
+        likeCoordinator = likeCoordinator,
+        ytMusicApiClient = ytMusicApiClient,
+        listenTracker = listenTracker,
+    )
+
+    @Provides
+    @Singleton
     fun provideArtistProfileViewModelFactory(
         artistCache: com.stash.core.data.cache.ArtistCache,
         albumCache: com.stash.core.data.cache.AlbumCache,
@@ -345,6 +401,156 @@ object DesktopViewModelModule {
         repository = repository,
         sharePreference = sharePreference,
     )
+
+    @Provides
+    @Singleton
+    fun provideRecapStoryAudio(
+        impl: com.stash.feature.listening.recap.DesktopRecapStoryAudio,
+    ): com.stash.feature.listening.recap.RecapStoryAudio = impl
+
+    @Provides
+    @Singleton
+    fun provideLastFmRecapSource(
+        impl: com.stash.feature.listening.recap.lastfm.LastFmRecapLoader,
+    ): com.stash.feature.listening.recap.lastfm.LastFmRecapSource = impl
+
+    @Provides
+    @Singleton
+    fun provideYourListeningViewModel(
+        history: com.stash.core.data.listening.ListeningHistoryRepository,
+        historyPreference: com.stash.core.data.listening.ListeningHistoryPreference,
+        playerRepository: PlayerRepository,
+        connectivityMonitor: com.stash.core.media.streaming.ConnectivityMonitor,
+        genres: com.stash.core.data.genre.ArtistGenreRepository,
+    ): com.stash.feature.listening.YourListeningViewModel = com.stash.feature.listening.YourListeningViewModel(
+        history = history,
+        historyPreference = historyPreference,
+        playerRepository = playerRepository,
+        connectivityMonitor = connectivityMonitor,
+        genres = genres,
+    )
+
+    @Provides
+    @Singleton
+    fun provideLastFmPastRecapsViewModel(
+        account: com.stash.core.data.lastfm.recap.LastFmRecapAccount,
+        repository: com.stash.core.data.lastfm.recap.LastFmRecapRepository,
+    ): com.stash.feature.listening.recap.lastfm.LastFmPastRecapsViewModel =
+        com.stash.feature.listening.recap.lastfm.LastFmPastRecapsViewModel(
+            account = account,
+            repository = repository,
+        )
+
+    @Provides
+    @Singleton
+    fun provideListeningViewModelFactory(
+        history: com.stash.core.data.listening.ListeningHistoryRepository,
+        historyPreference: com.stash.core.data.listening.ListeningHistoryPreference,
+        artistImageDao: ArtistImageDao,
+        genres: com.stash.core.data.genre.ArtistGenreRepository,
+        recapStoryAudio: com.stash.feature.listening.recap.RecapStoryAudio,
+        recapPreference: com.stash.core.data.listening.RecapPreference,
+        playerRepository: PlayerRepository,
+        musicRepository: MusicRepository,
+        connectivityMonitor: com.stash.core.media.streaming.ConnectivityMonitor,
+        radioStarter: com.stash.core.media.RadioStarter,
+        lastFmRecapSource: com.stash.feature.listening.recap.lastfm.LastFmRecapSource,
+    ): DesktopListeningViewModelFactory = DesktopListeningViewModelFactory(
+        history = history,
+        historyPreference = historyPreference,
+        artistImageDao = artistImageDao,
+        genres = genres,
+        recapStoryAudio = recapStoryAudio,
+        recapPreference = recapPreference,
+        playerRepository = playerRepository,
+        musicRepository = musicRepository,
+        connectivityMonitor = connectivityMonitor,
+        radioStarter = radioStarter,
+        lastFmRecapSource = lastFmRecapSource,
+    )
+}
+
+class DesktopListeningViewModelFactory(
+    private val history: com.stash.core.data.listening.ListeningHistoryRepository,
+    private val historyPreference: com.stash.core.data.listening.ListeningHistoryPreference,
+    private val artistImageDao: ArtistImageDao,
+    private val genres: com.stash.core.data.genre.ArtistGenreRepository,
+    private val recapStoryAudio: com.stash.feature.listening.recap.RecapStoryAudio,
+    private val recapPreference: com.stash.core.data.listening.RecapPreference,
+    private val playerRepository: PlayerRepository,
+    private val musicRepository: MusicRepository,
+    private val connectivityMonitor: com.stash.core.media.streaming.ConnectivityMonitor,
+    private val radioStarter: com.stash.core.media.RadioStarter,
+    private val lastFmRecapSource: com.stash.feature.listening.recap.lastfm.LastFmRecapSource,
+) {
+    fun createStats(range: String? = null): com.stash.feature.listening.stats.ListeningStatsViewModel {
+        val map = if (range != null) {
+            mapOf(com.stash.feature.listening.stats.ListeningStatsViewModel.ARG_RANGE to range)
+        } else {
+            emptyMap()
+        }
+        return com.stash.feature.listening.stats.ListeningStatsViewModel(
+            savedStateHandle = SavedStateHandle(map),
+            history = history,
+            artistImages = artistImageDao,
+            playerRepository = playerRepository,
+            connectivityMonitor = connectivityMonitor,
+            genres = genres,
+        )
+    }
+
+    fun createHistory(day: Long? = null): com.stash.feature.listening.history.HistoryViewModel {
+        val map = if (day != null) {
+            mapOf(com.stash.feature.listening.history.HistoryViewModel.ARG_DAY to day)
+        } else {
+            emptyMap()
+        }
+        return com.stash.feature.listening.history.HistoryViewModel(
+            savedStateHandle = SavedStateHandle(map),
+            history = history,
+            historyPreference = historyPreference,
+            playerRepository = playerRepository,
+            musicRepository = musicRepository,
+            connectivityMonitor = connectivityMonitor,
+            radioStarter = radioStarter,
+        )
+    }
+
+    fun createTop(kind: String, range: String): com.stash.feature.listening.top.TopViewModel =
+        com.stash.feature.listening.top.TopViewModel(
+            savedStateHandle = SavedStateHandle(
+                mapOf(
+                    com.stash.feature.listening.top.TopViewModel.ARG_KIND to kind,
+                    com.stash.feature.listening.top.TopViewModel.ARG_RANGE to range,
+                ),
+            ),
+            history = history,
+            artistImages = artistImageDao,
+            playerRepository = playerRepository,
+            connectivityMonitor = connectivityMonitor,
+            genres = genres,
+        )
+
+    fun createRecap(kind: String, year: Int, month: Int, source: String = "stash"): com.stash.feature.listening.recap.RecapViewModel =
+        com.stash.feature.listening.recap.RecapViewModel(
+            savedStateHandle = SavedStateHandle(
+                mapOf(
+                    com.stash.feature.listening.recap.RecapViewModel.ARG_KIND to kind,
+                    com.stash.feature.listening.recap.RecapViewModel.ARG_YEAR to year,
+                    com.stash.feature.listening.recap.RecapViewModel.ARG_MONTH to month,
+                    com.stash.feature.listening.recap.RecapViewModel.ARG_SOURCE to source,
+                ),
+            ),
+            history = history,
+            artistImages = artistImageDao,
+            genres = genres,
+            audio = recapStoryAudio,
+            recapPreference = recapPreference,
+            playerRepository = playerRepository,
+            musicRepository = musicRepository,
+            connectivityMonitor = connectivityMonitor,
+            lastFm = lastFmRecapSource,
+        )
 }
 
 class DesktopShareMixViewModelFactory(
@@ -496,4 +702,27 @@ class DesktopArtistDetailViewModelFactory(
         )
     }
 }
+
+class DesktopCommunityPostViewModelFactory(
+    private val repository: com.stash.core.data.community.CommunityRepository,
+    private val sharedMixRepository: SharedMixRepository,
+    private val musicRepository: MusicRepository,
+    private val playerRepository: PlayerRepository,
+    private val likeCoordinator: com.stash.core.data.social.LikeCoordinator,
+    private val ytMusicApiClient: YTMusicApiClient,
+    private val listenTracker: com.stash.feature.community.CommunityListenTracker,
+) {
+    fun create(postId: String): com.stash.feature.community.CommunityPostViewModel =
+        com.stash.feature.community.CommunityPostViewModel(
+            savedStateHandle = SavedStateHandle(mapOf("postId" to postId)),
+            repository = repository,
+            sharedMixRepository = sharedMixRepository,
+            musicRepository = musicRepository,
+            playerRepository = playerRepository,
+            likeCoordinator = likeCoordinator,
+            ytMusicApiClient = ytMusicApiClient,
+            listenTracker = listenTracker,
+        )
+}
+
 

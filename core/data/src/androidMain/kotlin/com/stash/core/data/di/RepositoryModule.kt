@@ -92,6 +92,12 @@ abstract class RepositoryModule {
 
     @Binds
     @Singleton
+    abstract fun bindArtistGenreRefreshTrigger(
+        impl: com.stash.core.data.genre.AndroidArtistGenreRefreshTrigger,
+    ): com.stash.core.data.genre.ArtistGenreRefreshTrigger
+
+    @Binds
+    @Singleton
     abstract fun bindSpotifySyncModeProvider(
         impl: com.stash.core.data.sync.SyncPreferencesManager,
     ): com.stash.core.data.sync.SpotifySyncModeProvider

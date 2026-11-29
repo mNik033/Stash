@@ -3,9 +3,11 @@ package com.stash.core.media
 import com.stash.core.common.Log
 import com.stash.core.common.platform.AppPaths
 import com.stash.core.data.prefs.QualityPreference
+import com.stash.core.model.CloudRef
 import com.stash.core.model.QualityTier
 import com.stash.core.model.Track
 import com.stash.core.model.YouTubeVideoId
+import com.stash.data.cloud.playback.CloudLinkResolver
 import com.stash.data.download.jiosaavn.JioSaavnResolver
 import com.stash.data.download.jiosaavn.toJioSaavnKbps
 import com.stash.data.download.lossless.DashManifestParser
@@ -62,6 +64,7 @@ class DesktopStreamResolver @Inject constructor(
     private val jioSaavnResolver: JioSaavnResolver,
     private val okHttpClient: OkHttpClient,
     private val appPaths: AppPaths,
+    private val cloudLinkResolver: CloudLinkResolver,
 ) {
     companion object {
         private const val TAG = "DesktopStreamResolver"
@@ -289,9 +292,25 @@ class DesktopStreamResolver @Inject constructor(
         track: Track,
         speculative: Boolean = false,
     ): ResolvedDesktopStream? = withContext(Dispatchers.IO) {
-        // 1. If downloaded file exists on disk, play locally
+        // 1. If downloaded file exists on disk, play locally; if cloud:// ref, resolve fresh cloud URL
         val filePath = track.filePath
         if (!filePath.isNullOrBlank()) {
+            val cloudRef = CloudRef.parse(filePath)
+            if (cloudRef != null) {
+                val cloudLink = runCatching { cloudLinkResolver.resolve(cloudRef) }.onFailure { e ->
+                    Log.w(TAG, "Cloud stream resolve failed for '${track.title}': ${e.javaClass.simpleName}")
+                }.getOrNull()
+                if (cloudLink != null && cloudLink.url.isNotBlank()) {
+                    return@withContext ResolvedDesktopStream(
+                        uri = cloudLink.url,
+                        fileFormat = track.fileFormat.ifBlank { "flac" },
+                        qualityKbps = track.qualityKbps,
+                        sampleRateHz = track.sampleRateHz,
+                        bitsPerSample = track.bitsPerSample,
+                        streamOrigin = "cloud:${cloudRef.provider.id}",
+                    )
+                }
+            }
             val file = File(filePath)
             if (file.exists() && file.length() > 0L) {
                 val ext = file.extension.lowercase().ifBlank { track.fileFormat }

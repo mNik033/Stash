@@ -56,7 +56,7 @@ class ArtistGenreRepositoryTest {
     @Test fun `top genres update when the cache fills in`() = runTest {
         val rows = MutableStateFlow(listOf(row("Drake", ArtistGenreEntity.STATUS_TAGGED, hipHop)))
         val dao: ArtistGenreDao = mockk { every { observeAll() } returns rows }
-        val repository = ArtistGenreRepository(dao, mockk<Context>(relaxed = true), backgroundScope)
+        val repository = ArtistGenreRepository(dao, ArtistGenreRefreshTrigger { }, backgroundScope)
         val artists = flowOf(listOf(ArtistWeight("Drake", 50), ArtistWeight("SZA", 50)))
 
         val before = repository.observeTopGenres(artists).first()
@@ -72,7 +72,7 @@ class ArtistGenreRepositoryTest {
     @Test fun `collectors share one decoded index`() = runTest {
         val rows = MutableStateFlow(listOf(row("Drake", ArtistGenreEntity.STATUS_TAGGED, hipHop)))
         val dao: ArtistGenreDao = mockk { every { observeAll() } returns rows }
-        val repository = ArtistGenreRepository(dao, mockk<Context>(relaxed = true), backgroundScope)
+        val repository = ArtistGenreRepository(dao, ArtistGenreRefreshTrigger { }, backgroundScope)
 
         val first = repository.genreIndex.first()
         val second = repository.genreIndex.first()
