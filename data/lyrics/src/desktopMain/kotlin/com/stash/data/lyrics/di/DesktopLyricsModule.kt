@@ -4,6 +4,7 @@ import com.stash.core.common.Clock
 import com.stash.core.common.SystemClock
 import com.stash.data.lyrics.sidecar.DesktopLyricsSidecarWriter
 import com.stash.data.lyrics.sidecar.LyricsSidecarWriter
+import com.stash.data.lyrics.source.AppleMusicIdResolver
 import com.stash.data.lyrics.source.AppleTtmlLyricsSource
 import com.stash.data.lyrics.source.InnerTubeLyricsGateway
 import com.stash.data.lyrics.source.InnerTubeLyricsGatewayImpl
@@ -13,6 +14,7 @@ import com.stash.data.lyrics.source.IsrcTtmlLyricsSource
 import com.stash.data.lyrics.source.KugouLyricsSource
 import com.stash.data.lyrics.source.LrclibLyricsSource
 import com.stash.data.lyrics.source.LyricsSource
+import com.stash.data.lyrics.source.SpicyLyricsSource
 import com.stash.data.lyrics.source.YtMusicLyricsSource
 import dagger.Binds
 import dagger.Module
@@ -37,11 +39,13 @@ abstract class DesktopLyricsModule {
 
     companion object {
         private const val DESKTOP_VERSION_NAME = "0.9.51"
+        private const val SPICY_PROXY_URL = "https://proxy.paraliyzed.net/spicy"
 
         @Provides
         @Singleton
         fun provideLyricsSources(
             appleTtml: AppleTtmlLyricsSource,
+            spicy: SpicyLyricsSource,
             lrclib: LrclibLyricsSource,
             kugou: KugouLyricsSource,
             ytmusic: YtMusicLyricsSource,
@@ -51,6 +55,7 @@ abstract class DesktopLyricsModule {
         ): List<@JvmSuppressWildcards LyricsSource> {
             return listOf(
                 appleTtml,
+                spicy,
                 lrclib,
                 kugou,
                 ytmusic,
@@ -67,6 +72,29 @@ abstract class DesktopLyricsModule {
 
         @Provides
         @Singleton
+        fun provideAppleMusicIdResolver(
+            okHttpClient: OkHttpClient,
+            clock: Clock,
+        ): AppleMusicIdResolver = AppleMusicIdResolver(okHttpClient, DESKTOP_VERSION_NAME, clock = clock)
+
+        @Provides
+        @Singleton
+        fun provideSpicyLyricsSource(
+            okHttpClient: OkHttpClient,
+            clock: Clock,
+            isrcResolver: IsrcResolver,
+            appleMusicIds: AppleMusicIdResolver,
+        ): SpicyLyricsSource = SpicyLyricsSource(
+            client = okHttpClient,
+            appVersionName = DESKTOP_VERSION_NAME,
+            baseUrl = SPICY_PROXY_URL,
+            clock = clock,
+            isrcResolver = isrcResolver,
+            appleMusicIds = appleMusicIds,
+        )
+
+        @Provides
+        @Singleton
         fun provideIsrcResolver(
             okHttpClient: OkHttpClient,
             breaker: IsrcLyricsHostBreaker,
@@ -76,8 +104,9 @@ abstract class DesktopLyricsModule {
         @Singleton
         fun provideAppleTtmlLyricsSource(
             okHttpClient: OkHttpClient,
+            appleMusicIds: AppleMusicIdResolver,
         ): AppleTtmlLyricsSource {
-            return AppleTtmlLyricsSource(okHttpClient, DESKTOP_VERSION_NAME)
+            return AppleTtmlLyricsSource(okHttpClient, DESKTOP_VERSION_NAME, appleIds = appleMusicIds)
         }
 
         @Provides
