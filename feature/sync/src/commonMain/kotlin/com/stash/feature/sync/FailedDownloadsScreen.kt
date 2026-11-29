@@ -88,14 +88,14 @@ fun FailedDownloadsScreen(
                     )
                     Spacer(Modifier.height(16.dp))
                     Text(
-                        text = "All caught up!",
+                        text = stringResource(SyncR.string.sync_failed_downloads_empty_title),
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onBackground,
                     )
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        text = "No failed downloads.",
+                        text = stringResource(SyncR.string.sync_failed_downloads_empty_subtitle),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -153,7 +153,7 @@ private fun BackChip(onBack: () -> Unit) {
         ) {
             Icon(
                 imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                contentDescription = "Back",
+                contentDescription = stringResource(SyncR.string.sync_back),
                 tint = MaterialTheme.colorScheme.onSurface,
             )
         }
@@ -186,14 +186,14 @@ private fun Header(
                 .padding(horizontal = 20.dp),
         ) {
             Text(
-                text = "Failed Downloads",
+                text = stringResource(SyncR.string.sync_failed_downloads_title),
                 style = MaterialTheme.typography.headlineMedium,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onBackground,
             )
             Spacer(Modifier.height(4.dp))
             Text(
-                text = "$totalCount track${if (totalCount != 1) "s" else ""} couldn't download.",
+                text = pluralStringResource(SyncR.plurals.sync_failed_downloads_count_subtitle, totalCount, totalCount),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -205,7 +205,7 @@ private fun Header(
             ) {
                 Icon(Icons.Default.Refresh, null, Modifier.size(20.dp))
                 Spacer(Modifier.width(8.dp))
-                Text("Retry all")
+                Text(stringResource(SyncR.string.downloads_retry_all_failed, totalCount))
             }
             Spacer(Modifier.height(16.dp))
         }

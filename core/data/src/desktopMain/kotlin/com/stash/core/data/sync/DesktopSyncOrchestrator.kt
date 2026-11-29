@@ -47,6 +47,7 @@ import javax.inject.Singleton
 @Singleton
 class DesktopSyncOrchestrator @Inject constructor(
     private val tokenManager: TokenManager,
+    private val spotifyAccounts: com.stash.core.auth.spotify.SpotifyAccounts,
     private val spotifyApi: SpotifyApiClient,
     private val ytMusicApi: YTMusicApiClient,
     private val soundCloudClient: SoundCloudClient,
@@ -102,7 +103,7 @@ class DesktopSyncOrchestrator @Inject constructor(
         syncStateManager.onAuthenticating()
 
         try {
-            val spotifyConnected = tokenManager.spotifyAuthState.value is AuthState.Connected
+            val spotifyConnected = spotifyAccounts.spotifyAuthState.value is AuthState.Connected
             val youtubeConnected = tokenManager.youTubeAuthState.value is AuthState.Connected
             val scSession = runCatching { tokenManager.soundCloudSession.first() }.getOrNull()
 

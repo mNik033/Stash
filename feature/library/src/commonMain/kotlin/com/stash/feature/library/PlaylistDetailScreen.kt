@@ -137,9 +137,9 @@ fun PlaylistDetailScreen(
     onBack: () -> Unit,
     onSelectionModeChanged: (Boolean) -> Unit = {},
     /**
-     * A row the app hands in for a Stash Mix's page, under its Download button: today Daily Discover's "Use your record in
-     * mixes" switch (feature:record decides whether this mix is Daily Discover and whether there is an import, and draws
-     * nothing otherwise). It gets the playlist id and the header's side padding.
+     * A toggle the app hands in for a Stash Mix's page, beside its Download button: today Daily Discover's "Your record"
+     * (feature:record decides whether this mix is Daily Discover and whether there is an import, and draws nothing
+     * otherwise). It gets the playlist id and a modifier.
      */
     stashMixRow: (@Composable (playlistId: Long, modifier: Modifier) -> Unit)? = null,
     viewModel: PlaylistDetailViewModel = playlistDetailViewModel(),
@@ -290,22 +290,28 @@ fun PlaylistDetailScreen(
                     )
                 }
 
-                // ── Download button (#474); a followed mix has it in its follow block ──
-                downloadButton?.takeIf { !it.followed }?.let { button ->
-                    item(key = "download") {
-                        DownloadButton(
-                            state = button,
-                            onClick = { viewModel.toggleDownload() },
-                            modifier = Modifier.padding(start = HeaderGutter, end = HeaderGutter, bottom = 8.dp),
-                        )
-                    }
-                }
-
-                // ── A Stash Mix's own row (Daily Discover: "Use your record in mixes") ──
+                // ── Download button (#474), and beside it a Stash Mix's own toggle (Daily Discover: Your record) ──
+                // A followed mix has its Download in its follow block.
                 val mix = state.playlist?.takeIf { it.type == PlaylistType.STASH_MIX }
-                if (stashMixRow != null && mix != null) {
-                    item(key = "stash_mix_row") {
-                        stashMixRow(mix.id, Modifier.padding(start = HeaderGutter, end = HeaderGutter, bottom = 8.dp))
+                val button = downloadButton?.takeIf { !it.followed }
+                if (button != null || (stashMixRow != null && mix != null)) {
+                    item(key = "download") {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(start = HeaderGutter, end = HeaderGutter, bottom = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            // The Download button gives way first on a narrow screen (its label ellipsizes).
+                            button?.let {
+                                DownloadButton(
+                                    state = it,
+                                    onClick = { viewModel.toggleDownload() },
+                                    onTurnOff = { viewModel.turnDownloadOff() },
+                                    modifier = Modifier.weight(1f, fill = false),
+                                )
+                            }
+                            if (stashMixRow != null && mix != null) stashMixRow(mix.id, Modifier)
+                        }
                     }
                 }
 
@@ -318,6 +324,7 @@ fun PlaylistDetailScreen(
                                 DownloadButton(
                                     state = button,
                                     onClick = { viewModel.toggleDownload() },
+                                    onTurnOff = { viewModel.turnDownloadOff() },
                                     modifier = Modifier.padding(top = 8.dp),
                                 )
                             }
@@ -616,7 +623,7 @@ fun PlaylistDetailScreen(
         val selectionActions = listOfNotNull(
             SelectionAction("add_queue", "Add to queue", Icons.Default.PlaylistAdd) {
                 viewModel.addSelectedToQueue(selectedTracks); selection.clear()
-            }.takeIf { listenRole == com.stash.core.ui.components.ListenTogetherRole.NONE },
+            }.takeIf { listenRole.canQueue }, // a guest who suggests has no queue to add to
             SelectionAction("add_playlist", "Add to playlist", Icons.Default.PlaylistAddCheck) {
                 showBatchSave = true
             },
@@ -1422,14 +1429,23 @@ private fun IconLabel(icon: ImageVector, text: String) {
  * with a ring that fills as songs land; "Downloaded", in the primary color (Spotify's green), once
  * every song is on the phone. Shaped like the header's Shuffle button, but in the plain text color
  * until it's done, so it stays quieter than Play All. It wraps its label and resizes smoothly.
+ * "Download 12 more" when it is on with songs missing and none on its way (Clear queue stopped
+ * them): its tap queues them, so "Turn off" sits beside it ([onTurnOff]).
  */
 @Composable
-private fun DownloadButton(state: DownloadButtonState, onClick: () -> Unit, modifier: Modifier = Modifier) {
+private fun DownloadButton(
+    state: DownloadButtonState,
+    onClick: () -> Unit,
+    onTurnOff: () -> Unit,
+    modifier: Modifier = Modifier,
+) = Row(modifier, verticalAlignment = Alignment.CenterVertically) {
     val color = if (state.complete) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
     OutlinedButton(
         onClick = onClick,
         // TalkBack: "Downloading 3 of 12, On, Button", as the switch it replaced said On/Off.
-        modifier = modifier
+        // It gives way first on a narrow screen (its label ellipsizes), so "Turn off" always fits.
+        modifier = Modifier
+            .weight(1f, fill = false)
             .animateContentSize()
             .semantics { stateDescription = if (state.on) "On" else "Off" },
         shape = RoundedCornerShape(12.dp),
@@ -1439,7 +1455,8 @@ private fun DownloadButton(state: DownloadButtonState, onClick: () -> Unit, modi
         // One 20dp slot for the icon or the ring, so the label never shifts between states.
         Box(Modifier.size(20.dp), contentAlignment = Alignment.Center) {
             when {
-                !state.on -> Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(20.dp))
+                // Stalled: nothing is downloading, so no ring; the tap downloads, as when off.
+                !state.on || state.stalled -> Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(20.dp))
                 state.complete -> Icon(Icons.Default.CheckCircle, contentDescription = null, modifier = Modifier.size(20.dp))
                 else -> CircularProgressIndicator(
                     progress = { state.downloaded.toFloat() / state.total },
@@ -1452,5 +1469,9 @@ private fun DownloadButton(state: DownloadButtonState, onClick: () -> Unit, modi
         }
         Spacer(Modifier.width(8.dp))
         Text(state.label, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+    if (state.stalled) {
+        Spacer(Modifier.width(8.dp))
+        TextButton(onClick = onTurnOff) { Text("Turn off", style = MaterialTheme.typography.labelLarge) }
     }
 }

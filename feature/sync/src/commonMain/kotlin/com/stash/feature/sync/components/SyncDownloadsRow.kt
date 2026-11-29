@@ -21,6 +21,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.stash.core.ui.theme.StashTheme
+import com.stash.feature.sync.DownloadsHold
 import com.stash.feature.sync.DownloadsSummary
 import com.stash.feature.sync.SyncR
 import com.stash.feature.sync.SyncViewModel
@@ -44,6 +45,13 @@ internal fun SyncDownloadsRow(
         }
         if (summary.waiting > 0) add(pluralStringResource(SyncR.plurals.sync_downloads_waiting, summary.waiting, summary.waiting))
         if (summary.failed > 0) add(pluralStringResource(SyncR.plurals.sync_downloads_failed, summary.failed, summary.failed))
+        when (summary.hold) {
+            DownloadsHold.PAUSED -> add("Paused")
+            DownloadsHold.STORAGE_FULL -> add("Storage full")
+            DownloadsHold.WAITING_FOR_WIFI -> add("Waiting for Wi-Fi")
+            DownloadsHold.WAITING_FOR_CONNECTION -> add("Waiting for connection")
+            null -> Unit
+        }
     }
     val trailing = if (parts.isEmpty()) stringResource(SyncR.string.sync_downloads_none) else parts.joinToString(" · ")
     Column(modifier.fillMaxWidth()) {
@@ -65,8 +73,13 @@ internal fun SyncDownloadsRow(
             Text(
                 text = trailing,
                 style = MaterialTheme.typography.bodySmall,
-                color = if (summary.failed > 0 && summary.downloading == 0) MaterialTheme.colorScheme.error
-                else MaterialTheme.colorScheme.onSurfaceVariant,
+                color = if (summary.hold == DownloadsHold.STORAGE_FULL ||
+                    (summary.failed > 0 && summary.downloading == 0)
+                ) {
+                    MaterialTheme.colorScheme.error
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
             )
             Icon(
                 imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,

@@ -13,6 +13,8 @@ android {
             // Return Kotlin defaults from stubbed Android SDK methods so
             // android.util.Log calls in production code don't throw in JVM tests.
             isReturnDefaultValues = true
+            // The cloud cards' tests draw real strings and logos under Robolectric.
+            isIncludeAndroidResources = true
         }
     }
 }
@@ -38,6 +40,7 @@ kotlin {
 
         androidMain.dependencies {
             implementation(project(":data:cloud"))
+            implementation(project(":core:addons"))
             implementation(libs.hilt.android)
             implementation(libs.hilt.navigation.compose)
             // For the "Fix wrong-version downloads" backfill trigger in Settings,
@@ -77,6 +80,7 @@ dependencies {
     testImplementation(project(":core:data"))
     testImplementation(project(":core:auth"))
     testImplementation(project(":core:media"))
+    testImplementation(project(":core:addons"))
     testImplementation(project(":data:download"))
     testImplementation(project(":data:lyrics"))
     testImplementation(project(":data:ytmusic"))
@@ -88,4 +92,9 @@ dependencies {
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.10.1")
     testImplementation(libs.truth)
     testImplementation(libs.mockk)
+    testImplementation(libs.robolectric)
+    testImplementation(libs.androidx.test.core)
+    testImplementation(platform(libs.compose.bom))
+    testImplementation("androidx.compose.ui:ui-test-junit4")
+    testImplementation("androidx.compose.ui:ui-test-manifest")
 }

@@ -85,11 +85,11 @@ class LibraryViewModelSortTest {
 
     private fun buildVm(musicRepository: MusicRepository): LibraryViewModel = LibraryViewModel(
         musicRepository = musicRepository,
-        playerRepository = mock { on { playerState } doReturn MutableStateFlow(PlayerState()) },
+        playerRepository = mock { MutableStateFlow(PlayerState()).let { s -> on { playerState } doReturn s; on { shownState } doReturn s } },
         tokenManager = mock {
-            on { spotifyAuthState } doReturn MutableStateFlow<AuthState>(AuthState.NotConnected)
             on { youTubeAuthState } doReturn MutableStateFlow<AuthState>(AuthState.NotConnected)
         },
+        spotifyAccounts = mock { on { spotifyAuthState } doReturn MutableStateFlow<AuthState>(AuthState.NotConnected) },
         playlistImageHelper = mock(),
         localImportCoordinator = mock { on { state } doReturn MutableStateFlow<LocalImportState>(LocalImportState.Idle) },
         streamingPreference = mock { on { enabled } doReturn flowOf(false) },

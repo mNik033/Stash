@@ -18,3 +18,12 @@ expect fun formatRelativeTime(timestampMs: Long): String
 
 @Composable
 internal expect fun SoundCloudMark()
+
+@Composable
+internal expect fun formatShortTime(timestampMs: Long): String
+
+@Composable
+internal expect fun resolvePhaseLabel(item: DownloadManagementItem): String
+
+@Composable
+internal expect fun resolveWaitingLabel(state: DownloadManagementUiState): String

@@ -60,6 +60,7 @@ interface DesktopComponent {
     fun mpvPlaybackEngine(): MpvPlaybackEngine
     fun macOsMediaControls(): MacOsMediaControls
     fun tokenManager(): TokenManager
+    fun spotifyAccounts(): com.stash.core.auth.spotify.SpotifyAccounts
     fun okHttpClient(): OkHttpClient
     fun desktopCloudLibrary(): com.stash.data.cloud.DesktopCloudLibrary
     fun cloudLinkResolver(): com.stash.data.cloud.playback.CloudLinkResolver

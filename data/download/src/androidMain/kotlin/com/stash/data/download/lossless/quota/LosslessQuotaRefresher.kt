@@ -1,9 +1,11 @@
-﻿package com.stash.data.download.lossless.quota
+package com.stash.data.download.lossless.quota
 
-import com.stash.core.common.Log
+import android.util.Log
+import com.stash.data.download.lossless.PlayOrder
+import com.stash.data.download.lossless.PlayOrderSwitches
 import com.stash.data.download.lossless.relay.LosslessConfigFetcher
-import com.stash.data.download.lossless.relay.LosslessRelayClient
 import com.stash.data.download.lossless.relay.RelaySigner
+import com.stash.data.download.lossless.tidal.TidalDebugSettings
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
@@ -21,14 +23,17 @@ import okhttp3.Request
 
 /**
  * The cold-start read of the daily lossless allowance: once per process, and only when what
- * [LosslessQuota] has stored is from a previous UTC day (or nothing is stored), ask one relay's
- * quota endpoint â€” the Qobuz relay's `GET /v1/quota` first, else the Tidal relay's `GET /quota`
- * â€” so the Settings line and the spent state are right before the first song plays. Every
- * relay answer after that keeps the value current through its headers.
+ * [LosslessQuota] has stored is from a previous UTC day (or nothing is stored), ask the Tidal
+ * relay's `GET /quota`, so the Settings line and the spent state are right before the first song
+ * plays. Every relay answer after that keeps the value current through its headers.
  *
- * Only the owner's relays from the signed config are asked (a user's own endpoint does not keep
- * the shared count), signed `"<install>:quota:<ts>"` by [RelaySigner]. No key or no relay in the
- * config â†’ no request at all.
+ * Only the owner's Tidal relay from the signed config is asked (a user's own server does not
+ * keep the shared count), signed `"<install>:quota:<ts>"` by [RelaySigner]. No key or no Tidal
+ * relay in the config → no request at all.
+ *
+ * Add-ons phase 2 keeps this on the legacy route for release N, whichever wire the Tidal rung
+ * uses: the Worker serves `/quota` there and on its v1 face from the same count, and a v1
+ * `/stream` answer carries the allowance too. Release N+1 moves it to v1 `/quota` (plan §5.4).
  */
 @Singleton
 class LosslessQuotaRefresher @Inject constructor(
@@ -36,8 +41,11 @@ class LosslessQuotaRefresher @Inject constructor(
     private val config: LosslessConfigFetcher,
     private val signer: RelaySigner,
     private val quota: LosslessQuota,
+    private val debug: TidalDebugSettings = TidalDebugSettings.off(),
+    /** The switches of Settings › Add-ons: with Tidal switched off, the start's refresh asks nothing. */
+    private val switches: PlayOrderSwitches = PlayOrderSwitches.allOn(),
 ) {
-    /** Test seam; short timeouts like the relay clients â€” this is a nicety, never a wait. */
+    /** Test seam; short timeouts like the relay client — this is a nicety, never a wait. */
     internal var httpClient: OkHttpClient = sharedClient.newBuilder()
         .connectTimeout(TIMEOUT_S, TimeUnit.SECONDS)
         .readTimeout(TIMEOUT_S, TimeUnit.SECONDS)
@@ -56,15 +64,15 @@ class LosslessQuotaRefresher @Inject constructor(
     /**
      * True when a quota endpoint answered and the allowance was recorded. Never throws.
      *
-     * Besides a stale day, a stored supporter token the relays have not confirmed (a claim whose
-     * refresh failed offline) asks too: a spent day skips every lossless rung, so no relay
-     * answer would otherwise lift the limit.
+     * Besides a stale day, a stored supporter token the relay has not confirmed (a claim whose
+     * refresh failed offline) asks too: a spent day skips the Tidal rung, so no relay answer
+     * would otherwise lift the limit.
      */
     internal suspend fun refreshIfStale(): Boolean = refresh(force = false)
 
     /**
      * Asks a quota endpoint now, whatever is stored: after a supporter claim or its removal, so
-     * the Settings line and the spent state follow the relays' answer for the new token.
+     * the Settings line and the spent state follow the relay's answer for the new token.
      */
     suspend fun refreshNow(): Boolean = refresh(force = true)
 
@@ -72,17 +80,17 @@ class LosslessQuotaRefresher @Inject constructor(
         quota.awaitLoaded()
         val unconfirmedSupporter = signer.entitled() && quota.current()?.unlimited != true
         if (!force && !quota.needsColdRefresh() && !unconfirmedSupporter) return@withContext false
+        // Tidal switched off in Settings › Add-ons: Stash's Tidal is not asked for songs, so the start
+        // does not ask it for the allowance either (review-885 M15). The next start with Tidal on
+        // asks. A supporter claim (forced) is the user's own doing and still asks once.
+        if (!force && switches.isOff(PlayOrder.TIDAL)) return@withContext false
         // The signed config loads from its cache in parallel at startup: give it a moment.
         withTimeoutOrNull(configWaitMs) {
-            combine(config.relayKey, config.relays, config.tidalRelay) { key, relays, tidal ->
-                key != null && (relays.isNotEmpty() || tidal != null)
-            }.first { it }
+            combine(config.relayKey, config.tidalRelay) { key, tidal -> key != null && tidal != null }.first { it }
         } ?: return@withContext false
-        val targets = buildList {
-            config.relays.value.firstOrNull()?.let { add("${it.base}/v1/quota" to null) }
-            config.tidalRelay.value?.let { add("${it.base}/quota" to it.token) }
-        }
-        targets.any { (url, token) -> fetch(url, token) }
+        // A debug build's owner server override stands in for the config's relay (signing kept).
+        val tidal = debug.relay(config.tidalRelay.value) ?: return@withContext false
+        fetch("${tidal.base}/quota", tidal.token)
     }
 
     private suspend fun fetch(url: String, token: String?): Boolean {
@@ -90,14 +98,14 @@ class LosslessQuotaRefresher @Inject constructor(
         var mayRetrySkew = true
         while (true) {
             val b = Request.Builder().url(parsed).get()
-                .header("X-Stash-Version", LosslessRelayClient.PROTOCOL_VERSION)
+                .header("X-Stash-Version", RelaySigner.PROTOCOL_VERSION)
                 .header("Accept", "application/json")
                 .apply { if (token != null) header("X-Access-Token", token) }
             if (!signer.sign(b, "quota", nowMs())) return false
-            // Both targets are the owner's: a supporter token makes the answer `supporter:true`.
+            // The owner's relay: a supporter token makes the answer `supporter:true`.
             signer.entitle(b)
             try {
-                httpClient.newCall(b.build()).execute().use { r ->
+                TidalDebugSettings.clientFor(httpClient, parsed).newCall(b.build()).execute().use { r ->
                     if (r.code == 401 && mayRetrySkew && signer.adoptServerTime(r, nowMs())) {
                         mayRetrySkew = false
                         return@use

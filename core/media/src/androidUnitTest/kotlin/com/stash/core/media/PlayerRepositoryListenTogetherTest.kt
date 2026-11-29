@@ -68,15 +68,22 @@ class PlayerRepositoryListenTogetherTest {
         )
         .build()
 
-    private fun build(autoplay: AutoplayRadioPreference = AutoplayRadioPreference.Off): PlayerRepositoryImpl {
+    private fun build(
+        autoplay: AutoplayRadioPreference = AutoplayRadioPreference.Off,
+        connectivity: com.stash.core.media.streaming.ConnectivityMonitor = mockk(relaxed = true),
+        streamOnCellular: Boolean = true,
+    ): PlayerRepositoryImpl {
         val repo = PlayerRepositoryImpl(
             context = ApplicationProvider.getApplicationContext(),
             playbackStateStore = playbackStateStore,
             musicRepository = musicRepository,
-            streamingPreference = mockk<com.stash.core.data.prefs.StreamingPreference>(relaxed = true) { coEvery { current() } returns true },
+            streamingPreference = mockk<com.stash.core.data.prefs.StreamingPreference>(relaxed = true) {
+                coEvery { current() } returns true
+                every { this@mockk.streamOnCellular } returns flowOf(streamOnCellular)
+            },
             streamResolver = mockk(),
             streamUrlCache = streamUrlCache,
-            connectivity = mockk(relaxed = true),
+            connectivity = connectivity,
             trackDao = mockk(relaxed = true),
             playbackResumer = playbackResumer,
             radioGenerator = radioGenerator,
@@ -132,6 +139,24 @@ class PlayerRepositoryListenTogetherTest {
 
     @Test fun `without a session the same last song would have started autoplay radio`() {
         val repo = build(autoplay = autoplayOn)
+        sessionPlayer()
+        repo.updateState(controller)
+        shadowOf(Looper.getMainLooper()).idle()
+        coVerify(exactly = 1) { radioGenerator.start(any()) }
+    }
+
+    @Test fun `on mobile data with Stream on cellular off autoplay radio builds no station`() {
+        val cellular = mockk<com.stash.core.media.streaming.ConnectivityMonitor>(relaxed = true) { every { isCellular() } returns true }
+        val repo = build(autoplay = autoplayOn, connectivity = cellular, streamOnCellular = false)
+        sessionPlayer()
+        repo.updateState(controller)
+        shadowOf(Looper.getMainLooper()).idle()
+        coVerify(exactly = 0) { radioGenerator.start(any()) }
+    }
+
+    @Test fun `on mobile data with Stream on cellular on autoplay radio still starts`() {
+        val cellular = mockk<com.stash.core.media.streaming.ConnectivityMonitor>(relaxed = true) { every { isCellular() } returns true }
+        val repo = build(autoplay = autoplayOn, connectivity = cellular, streamOnCellular = true)
         sessionPlayer()
         repo.updateState(controller)
         shadowOf(Looper.getMainLooper()).idle()
@@ -359,5 +384,24 @@ class PlayerRepositoryListenTogetherTest {
         together.setActive(true)
         repo.updateState(controller)
         assertThat(repo.playerState.value.queue.map { it.id }).containsExactly(99L)
+    }
+
+    @Test fun `a guest's Play next before the first song arrives reaches the room as a Play next, not a song to start`() = runTest {
+        val repo = build()
+        every { controller.mediaItemCount } returns 0
+        together.setActive(true)
+        assertThat(repo.addNext(com.stash.core.model.Track(id = 7, title = "Xtal", artist = "Aphex Twin", isStreamable = true))).isTrue()
+        // ListenTogetherPlayer hands the item to the session; the tag is how it knows Play next from Add to queue.
+        verify(exactly = 1) { controller.addMediaItem(match<MediaItem> { PlayNext.isTagged(it) }) }
+        verify(exactly = 0) { controller.prepare() }
+        verify(exactly = 0) { controller.play() }
+    }
+
+    @Test fun `outside a session the same Play next on an empty player starts the song, untagged`() = runTest {
+        val repo = build()
+        every { controller.mediaItemCount } returns 0
+        repo.addNext(com.stash.core.model.Track(id = 7, title = "Xtal", artist = "Aphex Twin", isStreamable = true))
+        verify(exactly = 1) { controller.addMediaItem(match<MediaItem> { !PlayNext.isTagged(it) }) }
+        verify(exactly = 1) { controller.play() }
     }
 }

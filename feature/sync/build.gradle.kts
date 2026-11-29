@@ -41,6 +41,7 @@ kotlin {
         androidMain.dependencies {
             implementation(libs.hilt.android)
             implementation(libs.hilt.navigation.compose)
+            implementation(libs.media3.exoplayer)
             // FailedMatchesViewModel classifies PreviewPlayer's asynchronous
             // PlaybackException events before its one-shot yt-dlp retry.
             implementation(libs.media3.exoplayer)

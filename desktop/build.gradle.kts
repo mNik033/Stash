@@ -59,6 +59,7 @@ kotlin {
             dependencies {
                 implementation(project(":core:model"))
                 implementation(project(":core:common"))
+                implementation(project(":core:addons"))
                 implementation(project(":core:network"))
                 implementation(project(":core:auth"))
                 implementation(project(":core:data"))

@@ -121,11 +121,17 @@ class DesktopCloudLibrary @Inject constructor(
         scheduler.cancelRunning()
         val folderIds = dao.getFolders(accountId).map { it.id }
         val kind = CloudProvider.fromId(account.provider)
-        if (kind == CloudProvider.GOOGLE_DRIVE) uploads.onAccountRemoved(accountId)
-        val removal = withFolderLocks(folderIds) {
-            kind?.let { tokens.forget(it, accountId) }
-            for (id in folderIds) googlePickStore.clear(id)
-            dao.removeAccount(accountId)
+        val removeWork: suspend () -> CloudRemoval = {
+            withFolderLocks(folderIds) {
+                kind?.let { tokens.forget(it, accountId) }
+                for (id in folderIds) googlePickStore.clear(id)
+                dao.removeAccount(accountId)
+            }
+        }
+        val removal = if (kind == CloudProvider.GOOGLE_DRIVE) {
+            uploads.removingAccount(accountId, removeWork)
+        } else {
+            removeWork()
         }
         resumeScans()
         return removal

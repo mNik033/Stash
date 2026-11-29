@@ -1,6 +1,7 @@
 package com.stash.feature.library
 
 import com.stash.core.auth.TokenManager
+import com.stash.core.auth.spotify.SpotifyAccounts
 import com.stash.core.data.db.dao.ArtistImageDao
 import com.stash.core.data.navigation.LibraryDeepLinkController
 import com.stash.core.data.prefs.LibraryScopePreference
@@ -21,6 +22,7 @@ class AndroidLibraryViewModel @Inject constructor(
     musicRepository: MusicRepository,
     playerRepository: PlayerRepository,
     tokenManager: TokenManager,
+    spotifyAccounts: SpotifyAccounts,
     playlistImageHelper: PlaylistImageHelper,
     localImportCoordinator: LocalImportCoordinator,
     streamingPreference: StreamingPreference,
@@ -37,6 +39,7 @@ class AndroidLibraryViewModel @Inject constructor(
     musicRepository = musicRepository,
     playerRepository = playerRepository,
     tokenManager = tokenManager,
+    spotifyAccounts = spotifyAccounts,
     playlistImageHelper = playlistImageHelper,
     localImportCoordinator = localImportCoordinator,
     streamingPreference = streamingPreference,

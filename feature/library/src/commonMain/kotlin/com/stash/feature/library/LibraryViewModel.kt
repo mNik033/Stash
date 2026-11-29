@@ -100,6 +100,7 @@ open class LibraryViewModel @Inject constructor(
     private val musicRepository: MusicRepository,
     private val playerRepository: PlayerRepository,
     private val tokenManager: TokenManager,
+    private val spotifyAccounts: com.stash.core.auth.spotify.SpotifyAccounts,
     private val playlistImageHelper: PlaylistImageHelper,
     private val localImportCoordinator: LocalImportCoordinator,
     private val streamingPreference: StreamingPreference,
@@ -303,7 +304,7 @@ open class LibraryViewModel @Inject constructor(
      * Derives a pair of (spotifyConnected, youTubeConnected) from TokenManager.
      */
     private val authStateFlow = combine(
-        tokenManager.spotifyAuthState,
+        spotifyAccounts.spotifyAuthState,
         tokenManager.youTubeAuthState,
     ) { spotify, youtube ->
         Pair(spotify is AuthState.Connected, youtube is AuthState.Connected)
@@ -525,7 +526,7 @@ open class LibraryViewModel @Inject constructor(
     }.combine(
         // Only the playing song's id: the whole PlayerState changes on every player event (a
         // pause, a buffering flap, a queue edit), and each one re-ran the stages below.
-        playerRepository.playerState.map { it.currentTrack?.id }.distinctUntilChanged(),
+        playerRepository.shownState.map { it.currentTrack?.id }.distinctUntilChanged(),
     ) { libraryState, playingId ->
         // Overlay the currently-playing track ID so the UI can highlight it.
         libraryState.copy(

@@ -111,8 +111,9 @@ fun MetadataBackfillBanner(
                         color = MaterialTheme.colorScheme.onSurface,
                     )
                     if (state.safSkipped > 0) {
+                        val noun = if (state.safSkipped == 1) "track" else "tracks"
                         Text(
-                            text = "${state.safSkipped} tracks on external storage will be tagged on next download",
+                            text = "${state.safSkipped} $noun on external storage will be tagged on next download",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )

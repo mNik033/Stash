@@ -26,6 +26,13 @@ class DesktopAudioDurationExtractor @Inject constructor(
         return extract(filePath)?.durationMs?.takeIf { it > 0 }
     }
 
+    override fun extractFramesMs(filePath: String): Long? {
+        val file = File(filePath)
+        if (!file.isFile) return null
+        if (FlacAudioEnd.isFlac(file)) return FlacAudioEnd.read(file)?.framesMs
+        return null
+    }
+
     override fun extract(filePath: String): AudioMetadata? {
         val file = File(filePath)
         if (!file.exists() || !file.isFile) return null

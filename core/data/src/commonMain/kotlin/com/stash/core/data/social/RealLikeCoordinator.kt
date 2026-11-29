@@ -130,11 +130,11 @@ class RealLikeCoordinator internal constructor(
     override suspend fun mirrorOnly(trackId: Long, liked: Boolean) = queueMirror(trackId, liked)
 
     /** The line under [destination]'s switch, live. */
-    fun status(destination: Destination): Flow<LikeMirrorStatus> =
+    override fun status(destination: Destination): Flow<LikeMirrorStatus> =
         outbox.ops.map { LikeMirrorStatus.of(it, destination) }.distinctUntilChanged()
 
     /** "Tap to retry": everything waiting for [destination] goes again now, its tries counted from zero. */
-    suspend fun retry(destination: Destination) {
+    override suspend fun retry(destination: Destination) {
         restUntil.remove(destination)
         alerted.remove(destination)
         outbox.retry(destination)

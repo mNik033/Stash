@@ -40,3 +40,14 @@ internal actual fun postComposerViewModel(): PostComposerViewModel = LocalPostCo
 
 @Composable
 internal actual fun rememberPlatformToast(): (String) -> Unit = { _ -> }
+
+@Composable
+internal actual fun CommunitySessionsHeader(
+    now: Long,
+    showAllPostsLabel: Boolean,
+    onOpenPlayer: () -> Unit,
+    onOpenSessions: () -> Unit,
+    onOpenStation: (String) -> Unit,
+) {
+    // Sessions UI is Android-only for now.
+}

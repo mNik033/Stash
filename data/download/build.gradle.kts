@@ -79,6 +79,7 @@ kotlin {
             implementation(project(":data:ytmusic"))
             implementation(project(":data:spotify"))
             implementation(project(":data:soundcloud"))
+            implementation(project(":core:addons"))
 
             implementation(libs.kotlinx.coroutines.core)
             implementation(libs.kotlinx.serialization.json)
@@ -91,7 +92,6 @@ kotlin {
             implementation(libs.hilt.android)
             implementation(libs.youtubedl.android)
             implementation(libs.youtubedl.ffmpeg)
-            implementation(libs.youtubedl.aria2c)
             implementation(libs.kotlinx.coroutines.android)
             implementation(libs.work.runtime.ktx)
             implementation(libs.hilt.work)
@@ -142,4 +142,8 @@ dependencies {
     testImplementation(libs.robolectric)
     testImplementation(libs.androidx.test.core)
     testImplementation(libs.work.testing)
+    testImplementation(libs.room.runtime)
+    androidTestImplementation(libs.androidx.test.core)
+    androidTestImplementation("androidx.test:runner:1.6.2")
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
 }

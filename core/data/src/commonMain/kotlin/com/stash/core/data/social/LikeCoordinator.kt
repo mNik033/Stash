@@ -1,6 +1,8 @@
 package com.stash.core.data.social
 
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.flowOf
 
 /**
  * Single entry point for the heart button.
@@ -16,6 +18,12 @@ interface LikeCoordinator {
 
     /** Mirror only without toggling local state. */
     suspend fun mirrorOnly(trackId: Long, liked: Boolean)
+
+    /** Current mirroring state for [destination]. */
+    fun status(destination: Destination): Flow<LikeMirrorStatus> = flowOf(LikeMirrorStatus.UP_TO_DATE)
+
+    /** Retry any pending or held-back mirror writes for [destination]. */
+    suspend fun retry(destination: Destination) = Unit
 
     companion object {
         const val SAFETY_NET_DELAY_MS = 10 * 60 * 1_000L

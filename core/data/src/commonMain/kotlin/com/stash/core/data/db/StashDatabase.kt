@@ -101,7 +101,7 @@ import com.stash.core.data.db.entity.TrackTagEntity
         SyncUndoMembershipEntity::class,
         ArtistImageEntity::class,
         SharedMixEntity::class,
-        com.stash.core.data.db.entity.TidalMatchEntity::class,
+        com.stash.core.data.db.entity.AddonRefEntity::class,
         ScanFolderEntity::class,
         ScannedSongEntity::class,
         ArtistGenreEntity::class,
@@ -121,8 +121,9 @@ import com.stash.core.data.db.entity.TrackTagEntity
         com.stash.core.data.db.entity.TrackAliasEntity::class,
         com.stash.core.data.db.entity.TrackMergeLogEntity::class,
         com.stash.core.data.db.entity.DuplicateDismissalEntity::class,
+        com.stash.core.data.db.entity.SpotifyAccountEntity::class,
     ],
-    version = 78,
+    version = 81,
     exportSchema = true,
 )
 @TypeConverters(Converters::class)
@@ -168,7 +169,7 @@ abstract class StashDatabase : RoomDatabase() {
 
     abstract fun spotifyResolutionDao(): SpotifyResolutionDao
 
-    abstract fun tidalMatchDao(): com.stash.core.data.db.dao.TidalMatchDao
+    abstract fun addonRefDao(): com.stash.core.data.db.dao.AddonRefDao
 
     abstract fun flacUpgradeQueueDao(): FlacUpgradeQueueDao
 
@@ -199,6 +200,8 @@ abstract class StashDatabase : RoomDatabase() {
     abstract fun libraryArtDao(): com.stash.core.data.db.dao.LibraryArtDao
 
     abstract fun duplicateDao(): com.stash.core.data.db.dao.DuplicateDao
+
+    abstract fun spotifyAccountDao(): com.stash.core.data.db.dao.SpotifyAccountDao
 
     companion object {
         const val DATABASE_NAME = "stash.db"

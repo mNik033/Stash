@@ -8,7 +8,7 @@ interface CloudUploadRunner {
     suspend fun kick()
 
     /** Stops uploading (disconnect). Sessions stay on their rows; no file is touched in Drive. */
-    fun cancel()
+    suspend fun cancel()
 
     /** True while an upload run is actually running (false while it waits for Wi-Fi). */
     val running: Flow<Boolean>

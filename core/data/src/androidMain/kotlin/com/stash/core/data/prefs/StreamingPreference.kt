@@ -73,10 +73,10 @@ class AndroidStreamingPreference @Inject constructor(
     }
 
     /**
-     * Test-only toggle. When `true`, [StreamSourceRegistry] skips Kennyy
-     * and Squid and resolves every streaming track via the YouTube
-     * fallback resolver only — used to reproduce the lossless-down path
-     * on demand. Default `false` (normal use).
+     * Developer instrument (debug builds only). The user-facing "Stream via YouTube" row was
+     * removed 2026-11-13: people left it on and lost FLAC, while YouTube is already the chain's
+     * automatic last rung. Raw stored value; consumers read [isForceYouTubeFallback], which is
+     * debug-gated.
      */
     override val forceYouTubeFallback: Flow<Boolean> = context.streamingDataStore.data.map { prefs ->
         prefs[forceYouTubeFallbackKey] ?: false
@@ -85,7 +85,7 @@ class AndroidStreamingPreference @Inject constructor(
     /**
      * Test-only toggle. When `true`, BOTH the streaming ([StreamSourceRegistry])
      * and lossless-download ([LosslessSourceRegistry]) registries route through
-     * the qbdlx (direct-Qobuz) source ONLY — kennyy/squid/YouTube are
+     * the qbdlx (direct-Qobuz) source ONLY — Tidal/YouTube are
      * removed from play so a track either resolves via qbdlx or fails visibly.
      * Used to exercise qbdlx on demand (it normally ranks last and is hard to
      * trigger). Default `false` (normal use).
@@ -108,7 +108,7 @@ class AndroidStreamingPreference @Inject constructor(
     }
 
     /**
-     * Whether DEVELOPER force toggles (force-qbdlx, skip-Qobuz) are honored. Defaults to
+     * Whether DEVELOPER force toggles (force-qbdlx, skip-Qobuz, YouTube only) are honored. Defaults to
      * the installed app's debuggable flag — the same source of truth the Settings
      * screen uses to decide whether to SHOW those rows, so visibility and effect
      * can never disagree again.
@@ -120,9 +120,6 @@ class AndroidStreamingPreference @Inject constructor(
      * `[qbdlx]`-only chain from a toggle set back when it was still a visible
      * control. Enforced HERE, at the accessors, so both registries and any future
      * consumer inherit it and no call site can forget.
-     *
-     * Force-YouTube is deliberately NOT gated: "Stream via YouTube" is a visible
-     * user-facing recovery control, so the user can always see and clear it.
      *
      * internal var: test seam only.
      */
@@ -148,7 +145,9 @@ class AndroidStreamingPreference @Inject constructor(
 
     override suspend fun current(): Boolean = enabled.first()
 
-    override suspend fun isForceYouTubeFallback(): Boolean = forceYouTubeFallback.first()
+    /** [forceYouTubeFallback], honored only on debuggable builds (see [devInstrumentsEnabled]). */
+    override suspend fun isForceYouTubeFallback(): Boolean =
+        devForceToggle(forceYouTubeFallback, "force_youtube_fallback")
 
     override suspend fun isForceQbdlxOnly(): Boolean = devForceToggle(forceQbdlxOnly, "force_qbdlx_only")
 

@@ -7,6 +7,7 @@ import androidx.sqlite.driver.bundled.BundledSQLiteDriver
 import com.stash.core.data.db.ALL_MIGRATIONS
 import com.stash.core.data.db.StashDatabase
 import com.stash.core.data.db.reconcileFtsIfNeeded
+import com.stash.core.data.db.dao.AddonRefDao
 import com.stash.core.data.db.dao.ArtistGenreDao
 import com.stash.core.data.db.dao.ArtistImageDao
 import com.stash.core.data.db.dao.ArtistProfileCacheDao
@@ -25,11 +26,11 @@ import com.stash.core.data.db.dao.RemoteSnapshotDao
 import com.stash.core.data.db.dao.ScannedSongDao
 import com.stash.core.data.db.dao.SharedMixDao
 import com.stash.core.data.db.dao.SourceAccountDao
+import com.stash.core.data.db.dao.SpotifyAccountDao
 import com.stash.core.data.db.dao.SpotifyResolutionDao
 import com.stash.core.data.db.dao.StashMixRecipeDao
 import com.stash.core.data.db.dao.SyncHistoryDao
 import com.stash.core.data.db.dao.SyncUndoDao
-import com.stash.core.data.db.dao.TidalMatchDao
 import com.stash.core.data.db.dao.TrackBlocklistDao
 import com.stash.core.data.db.dao.TrackDao
 import com.stash.core.data.db.dao.TrackSkipEventDao
@@ -126,7 +127,10 @@ object DesktopDatabaseModule {
         db.spotifyResolutionDao()
 
     @Provides
-    fun provideTidalMatchDao(db: StashDatabase): TidalMatchDao = db.tidalMatchDao()
+    fun provideAddonRefDao(db: StashDatabase): AddonRefDao = db.addonRefDao()
+
+    @Provides
+    fun provideSpotifyAccountDao(db: StashDatabase): SpotifyAccountDao = db.spotifyAccountDao()
 
     @Provides
     fun provideFlacUpgradeQueueDao(db: StashDatabase): FlacUpgradeQueueDao =

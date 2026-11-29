@@ -19,3 +19,12 @@ internal expect fun postComposerViewModel(): PostComposerViewModel
 
 @Composable
 internal expect fun rememberPlatformToast(): (String) -> Unit
+
+@Composable
+internal expect fun CommunitySessionsHeader(
+    now: Long,
+    showAllPostsLabel: Boolean,
+    onOpenPlayer: () -> Unit,
+    onOpenSessions: () -> Unit,
+    onOpenStation: (String) -> Unit,
+)

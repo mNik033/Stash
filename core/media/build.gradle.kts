@@ -8,6 +8,23 @@ plugins {
 android {
     namespace = "com.stash.core.media"
 
+    ndkVersion = "27.0.12077973"
+
+    defaultConfig {
+        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86", "x86_64") }
+        externalNativeBuild {
+            cmake {
+                arguments += listOf("-DANDROID_STL=c++_static")
+            }
+        }
+    }
+
+    externalNativeBuild {
+        cmake {
+            path = file("src/main/cpp/CMakeLists.txt")
+            version = "3.22.1"
+        }
+    }
     testOptions {
         unitTests {
             isReturnDefaultValues = true
@@ -27,6 +44,7 @@ kotlin {
             implementation(project(":data:download"))
             implementation(project(":data:ytmusic"))
             implementation(project(":data:cloud"))
+            implementation(project(":core:addons"))
 
             implementation(libs.kotlinx.coroutines.core)
             implementation(libs.kotlinx.serialization.json)
@@ -91,4 +109,9 @@ dependencies {
     // Media3's own fakes (a real ExoPlayer on a fake clock): ResolveFirstMediaSourcePlayerTest.
     testImplementation("androidx.media3:media3-test-utils:${libs.versions.media3.get()}")
     testImplementation("androidx.media3:media3-test-utils-robolectric:${libs.versions.media3.get()}")
+
+    // Instrumented: the real pitch engine on a phone (SignalsmithPitchStageTest).
+    androidTestImplementation("androidx.test:runner:1.6.2")
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
+    androidTestImplementation(libs.truth)
 }

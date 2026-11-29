@@ -85,3 +85,38 @@ actual fun rememberScreenWidthDp(): Float {
 actual fun platformAnnounce(): (String) -> Unit {
     return { msg: String -> Log.i("A11y", msg) }
 }
+
+@Composable
+internal actual fun rememberMiniSessionUi(): MiniSessionUi = MiniSessionUi()
+
+@Composable
+internal actual fun rememberGoLiveHandle(): GoLiveHandle = GoLiveHandle()
+
+@Composable
+internal actual fun rememberNowPlayingTuningUi(): NowPlayingTuningUi = NowPlayingTuningUi()
+
+@Composable
+internal actual fun tuningLocale(): java.util.Locale = java.util.Locale.getDefault()
+
+@Composable
+internal actual fun rememberSessionEventText(e: com.stash.core.media.listen.SessionEvent, myId: String?): String =
+    com.stash.feature.nowplaying.listen.eventText(e, myId)
+
+@Composable
+internal actual fun PlatformSessionRoom(
+    room: com.stash.core.media.listen.ListenTogetherState.InRoom,
+    song: SessionRoomSong,
+    reactions: kotlinx.coroutines.flow.SharedFlow<com.stash.core.model.listen.ServerMessage.Reaction>,
+    animate: Boolean,
+    onCollapse: () -> Unit,
+    onReact: (String) -> Unit,
+    onRejoin: () -> Unit,
+    onLike: () -> Unit,
+    onSeek: (Long) -> Unit,
+    onEnd: () -> Unit,
+    onGoToArtist: () -> Unit,
+    hostControls: @Composable (openTray: () -> Unit) -> Unit,
+    modifier: androidx.compose.ui.Modifier,
+) {
+    // Sessions room UI is Android-only for now.
+}

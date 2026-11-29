@@ -76,13 +76,17 @@ actual open class DownloadManagementViewModel(
         }
     }
 
+    actual fun setStreamingEnabled(enabled: Boolean) {
+        // Desktop streaming toggle is handled from Settings / Home.
+    }
+
     actual fun selectTab(tab: DownloadManagementTab) {
         selectedTab.value = tab
     }
 
     actual fun cancel(queueId: Long) {
         viewModelScope.launch {
-            val count = downloadQueueDao?.markCancelledIfActive(queueId, System.currentTimeMillis()) ?: 0
+            val count = downloadQueueDao?.markCancelledIfActive(queueId, System.currentTimeMillis(), keptOut = true) ?: 0
             if (count > 0) {
                 downloadJobRegistry?.cancel(queueId)
             }
@@ -95,7 +99,7 @@ actual open class DownloadManagementViewModel(
             val dao = downloadQueueDao ?: return@launch
             val now = System.currentTimeMillis()
             val cancelled = dao.activeIds().count { id ->
-                val didCancel = dao.markCancelledIfActive(id, now) > 0
+                val didCancel = dao.markCancelledIfActive(id, now, keptOut = false) > 0
                 if (didCancel) downloadJobRegistry?.cancel(id)
                 didCancel
             }
@@ -107,6 +111,24 @@ actual open class DownloadManagementViewModel(
         viewModelScope.launch {
             downloadQueueDao?.deleteCompleted()
             message.value = "History cleared"
+        }
+    }
+
+    actual fun pause() {
+        clearQueue()
+    }
+
+    actual fun resumeDownloads() {
+        downloadQueueTrigger?.triggerDrain()
+    }
+
+    actual fun retryAllFailed() {
+        viewModelScope.launch {
+            val claimed = downloadQueueDao?.atomicallyClaimAllForRetry().orEmpty()
+            if (claimed.isNotEmpty()) {
+                downloadQueueTrigger?.triggerDrain()
+                message.value = "Retrying ${claimed.size} failed download(s)"
+            }
         }
     }
 

@@ -53,6 +53,9 @@ object DatabaseModule {
     fun provideCloudDao(db: StashDatabase): com.stash.core.data.db.dao.CloudDao = db.cloudDao()
 
     @Provides
+    fun provideSpotifyAccountDao(db: StashDatabase): com.stash.core.data.db.dao.SpotifyAccountDao = db.spotifyAccountDao()
+
+    @Provides
     fun providePlaylistDao(db: StashDatabase): PlaylistDao = db.playlistDao()
 
     @Provides
@@ -123,8 +126,8 @@ object DatabaseModule {
         db.spotifyResolutionDao()
 
     @Provides
-    fun provideTidalMatchDao(db: StashDatabase): com.stash.core.data.db.dao.TidalMatchDao =
-        db.tidalMatchDao()
+    fun provideAddonRefDao(db: StashDatabase): com.stash.core.data.db.dao.AddonRefDao =
+        db.addonRefDao()
 
     @Provides
     fun provideFlacUpgradeQueueDao(db: StashDatabase): com.stash.core.data.db.dao.FlacUpgradeQueueDao =

@@ -24,21 +24,20 @@ import kotlinx.coroutines.flow.map
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 
-
 /**
  * Persists user preferences for the lossless-source resolver chain:
  *
- *  - Priority order (which source the registry tries first, second, etc.)
+ *  - The play order (which source both chains ask first, second, etc.), read through `PlayOrder`
  *  - Minimum quality threshold (skip sources whose stated format is lower)
  *
  * Per-source enable/disable lives on the [LosslessSource] implementation
  * itself (typically gated on whether the user has provided required
- * credentials or a configured URL template). This preference store is
- * only for the cross-source ordering and threshold.
+ * credentials or a configured URL template), except the Tidal rung and the
+ * default add-ons, which Settings › Add-ons can switch off ([playOrderOff]).
  *
- * Order is stored as a comma-joined string of source ids — survives across
- * app versions, tolerates unknown ids gracefully (registry filters them
- * out before resolving), and keeps the schema trivially debuggable.
+ * The order is stored as a comma-joined string of keys: it survives across
+ * app versions, tolerates unknown keys (the chains skip them), and keeps the
+ * schema trivially debuggable.
  */
 @Singleton
 class LosslessSourcePreferences @Inject constructor(
@@ -56,14 +55,13 @@ class LosslessSourcePreferences @Inject constructor(
         downloadQueueDao: DownloadQueueDao,
     ) : this(appPaths, downloadQueueDao, NoOpEncryptionManager)
 
-    private val priorityKey = stringPreferencesKey("priority_order")
+    // The play order (add-ons phase 4 §2.8): the saved order's keys, and the rows switched off.
+    private val playOrderKey = stringPreferencesKey("play_order")
+    private val playOrderOffKey = stringPreferencesKey("play_order_off")
     private val minQualityKey = stringPreferencesKey("min_quality")
     private val enabledKey = booleanPreferencesKey("enabled")
-    private val customLosslessEndpointKey = stringPreferencesKey("custom_lossless_endpoint")
     private val bitchordEndpointKey = stringPreferencesKey("bitchord_endpoint")
     private val bitchordAccessTokenKey = stringPreferencesKey("bitchord_access_token")
-    private val captchaCookieKey = stringPreferencesKey("squid_wtf_captcha_verified_at")
-    private val captchaCookieSetAtKey = longPreferencesKey("squid_wtf_captcha_set_at_ms")
     private val bannerDismissedKey = booleanPreferencesKey("home_banner_dismissed")
     private val losslessOfflineDismissedKey = booleanPreferencesKey("lossless_offline_dismissed")
     private val qualityTierKey = stringPreferencesKey("lossless_quality_tier")
@@ -71,11 +69,18 @@ class LosslessSourcePreferences @Inject constructor(
     private val tidalAacFallbackKey = booleanPreferencesKey("tidal_aac_fallback")
     private val downloadModeKey = stringPreferencesKey("download_mode")
     // Retained only so [purgeRetiredSourceKeys] can delete them from existing
-    // installs; the antra and arcod sources were removed.
+    // installs; the antra, arcod and squid.wtf sources and the custom endpoint were removed.
     private val antraSessionKey = stringPreferencesKey("antra_session_cookie")
     private val antraCfClearanceKey = stringPreferencesKey("antra_cf_clearance_cookie")
     private val antraUsernameKey = stringPreferencesKey("antra_username")
     private val arcodRescueDismissedKey = booleanPreferencesKey("arcod_rescue_dismissed")
+    // The custom relay endpoint, retired with the shared Qobuz relay (2026-11).
+    private val customLosslessEndpointKey = stringPreferencesKey("custom_lossless_endpoint")
+    // The squid.wtf captcha cookie and when it was set, retired with squid.wtf (2026-11).
+    private val squidCaptchaCookieKey = stringPreferencesKey("squid_wtf_captcha_verified_at")
+    private val squidCaptchaSetAtKey = longPreferencesKey("squid_wtf_captcha_set_at_ms")
+    // The priority list no screen ever wrote, replaced by the play order (add-ons phase 4 §2.8).
+    private val retiredPriorityKey = stringPreferencesKey("priority_order")
 
     /**
      * Master switch for the lossless-source pipeline. When false, the
@@ -85,9 +90,7 @@ class LosslessSourcePreferences @Inject constructor(
      * Defaults to true (v0.9.8+): fresh installs land lossless-ready;
      * existing v0.9.7 users who explicitly toggled it off keep their
      * saved value (DataStore preserves explicit writes). Users who
-     * never opened the toggle pick up the new default — functionally
-     * identical to v0.9.7 behaviour because the captcha is unverified
-     * (silent yt-dlp/MP3 fallback via SquidWtfCaptchaInterceptor).
+     * never opened the toggle pick up the new default.
      *
      * The toggle lives on this preferences class (rather than its own
      * DataStore) so all lossless-related settings stay in one place
@@ -99,7 +102,7 @@ class LosslessSourcePreferences @Inject constructor(
      *
      * The catch fails OPEN — `emit(true)`, the same default the `map` documents
      * above. Deliberate: failing to `false` would switch lossless off for a
-     * paying user on one transient IOException. (Contrast [customLosslessEndpoint]
+     * paying user on one transient IOException. (Contrast [bitchordEndpoint]
      * and the dismissal flags below, whose defaults happen to be the closed ones.)
      * Note `catch {}` COMPLETES the flow: after an error these emit their fallback
      * once and never re-emit for the process lifetime.
@@ -111,35 +114,13 @@ class LosslessSourcePreferences @Inject constructor(
     suspend fun enabledNow(): Boolean = enabled.first()
 
     /**
-     * A user-supplied lossless relay base URL (Settings › Audio › Advanced), or
-     * null. Outranks the public relay from runtime config when set — an explicit
-     * choice beats an implicit one. Stored normalised: https only, no trailing
-     * slash, no query. The APK ships no default. Deduped (the store re-emits on
-     * every unrelated write) and fail-closed (a read error must not terminate a
-     * `combine`).
-     */
-    val customLosslessEndpoint: Flow<String?> = dataStore.data.map { prefs ->
-        prefs[customLosslessEndpointKey]?.takeIf { it.isNotBlank() }
-    }.distinctUntilChanged().catch { emit(null) }
-
-    suspend fun customLosslessEndpointNow(): String? = customLosslessEndpoint.first()
-
-    suspend fun setCustomLosslessEndpoint(raw: String?) {
-        val v = normaliseEndpoint(raw)
-        dataStore.edit { prefs ->
-            if (v == null) prefs.remove(customLosslessEndpointKey) else prefs[customLosslessEndpointKey] = v
-        }
-    }
-
-    /**
-     * The user's own self-hosted BitChord Lossless Relay (Tidal), or null = the Tidal
-     * rung uses Stash's relay from the signed config, when it carries one. Set, it
-     * replaces that relay and, with none of the user's own Qobuz set up, leads the
-     * lossless chain above CD quality ([LosslessAvailability.ownTidalFirst]). Same normalisation as
-     * [customLosslessEndpoint] (https only, no query, no trailing slash), so a path
-     * prefix survives: BitChord's own `https://host/<ACCESS_TOKEN>` form works as-is.
-     * The APK ships no default — the user's server spends ONE person's Tidal account,
-     * so it is never shared through the signed runtime config. Deduped and fail-closed.
+     * The OLD place of the user's own Tidal server: the Custom Tidal server field kept its base
+     * here in plain text (https, normalised by [normaliseEndpoint]; BitChord's
+     * `https://host/<ACCESS_TOKEN>` form kept its path). Add-ons phase 4 §2.10 moves it into the
+     * sealed add-on store ([com.stash.data.download.lossless.tidal.OwnTidalServerMigration]), and
+     * nothing writes it any more. Read only by that move and by
+     * [com.stash.data.download.lossless.tidal.OwnTidalServer], which falls back to it until the
+     * move has happened. Deduped and fail-closed.
      */
     val bitchordEndpoint: Flow<String?> = dataStore.data.map { prefs ->
         prefs[bitchordEndpointKey]?.takeIf { it.isNotBlank() }
@@ -147,17 +128,10 @@ class LosslessSourcePreferences @Inject constructor(
 
     suspend fun bitchordEndpointNow(): String? = bitchordEndpoint.first()
 
-    suspend fun setBitchordEndpoint(raw: String?) {
-        val v = normaliseEndpoint(raw)
-        dataStore.edit { prefs ->
-            if (v == null) prefs.remove(bitchordEndpointKey) else prefs[bitchordEndpointKey] = v
-        }
-    }
-
     /**
-     * The server's `ACCESS_TOKEN`, sent as `X-Access-Token` — or null when the
-     * server runs open, or the token is already the endpoint's path prefix. A
-     * secret: encrypted at rest with [EncryptionManager]. Never logged, never in the diagnostics bundle.
+     * The OLD place of that server's `ACCESS_TOKEN` (sent as `X-Access-Token`), as for
+     * [bitchordEndpoint]. A secret: never logged, never in the diagnostics bundle, never in a
+     * backup (`DatabaseBackupManager` drops it on export and on import).
      */
     val bitchordAccessToken: Flow<String?> = dataStore.data.map { prefs ->
         prefs[bitchordAccessTokenKey]?.takeIf { it.isNotBlank() }?.let { encryption.decryptString(it) }
@@ -165,11 +139,11 @@ class LosslessSourcePreferences @Inject constructor(
 
     suspend fun bitchordAccessTokenNow(): String? = bitchordAccessToken.first()
 
-    suspend fun setBitchordAccessToken(raw: String?) {
-        val v = raw?.trim()?.takeIf { it.isNotEmpty() }
-        val encrypted = v?.let { encryption.encryptString(it) }
+    /** Deletes both old keys in one edit: after the move, or when the user removes their server. */
+    suspend fun clearBitchordServer() {
         dataStore.edit { prefs ->
-            if (encrypted == null) prefs.remove(bitchordAccessTokenKey) else prefs[bitchordAccessTokenKey] = encrypted
+            prefs.remove(bitchordEndpointKey)
+            prefs.remove(bitchordAccessTokenKey)
         }
     }
 
@@ -224,7 +198,8 @@ class LosslessSourcePreferences @Inject constructor(
     private fun legacyDownloadMode(prefs: Preferences): DownloadMode =
         if (prefs[enabledKey] ?: true) DownloadMode.LOSSLESS else DownloadMode.OPUS
 
-    /** Tests: write keys as an older build stored them, bypassing today's setters. */
+    /** Tests only: write keys as an older build stored them, bypassing today's setters. No app code may call it. */
+    @androidx.annotation.VisibleForTesting
     internal suspend fun writeRawForTest(block: (androidx.datastore.preferences.core.MutablePreferences) -> Unit) {
         dataStore.edit { block(it) }
     }
@@ -258,47 +233,12 @@ class LosslessSourcePreferences @Inject constructor(
     }
 
     /**
-     * Value of the `captcha_verified_at` cookie that qobuz.squid.wtf sets
-     * after a successful ALTCHA solve. The download-music endpoint reads
-     * this cookie (HttpOnly, ~30-min sliding window) to gate access; our
-     * OkHttp client attaches it to every squid.wtf request via
-     * [com.stash.data.download.lossless.squid.SquidWtfCaptchaInterceptor].
-     */
-    val captchaCookieValue: Flow<String?> = dataStore.data.map { prefs ->
-        prefs[captchaCookieKey]?.takeIf { it.isNotBlank() }
-    }
-
-    /**
-     * Wall-clock epoch-millis when the current captcha cookie was set.
-     * Emits 0L when no cookie has ever been stored or the most recent
-     * value was cleared. Used by SquidCookieAutoRefresher to derive
-     * cookie age and schedule the next refresh ~25 min after set.
-     */
-    val captchaCookieSetAtMs: Flow<Long> = dataStore.data.map { prefs ->
-        prefs[captchaCookieSetAtKey] ?: 0L
-    }
-
-    suspend fun captchaCookieValueNow(): String? = captchaCookieValue.first()
-
-    suspend fun setCaptchaCookieValue(value: String?) {
-        val now = System.currentTimeMillis()
-        dataStore.edit { prefs ->
-            val trimmed = value?.trim()?.takeIf { it.isNotEmpty() }
-            if (trimmed == null) {
-                prefs.remove(captchaCookieKey)
-                prefs.remove(captchaCookieSetAtKey)
-            } else {
-                prefs[captchaCookieKey] = trimmed
-                prefs[captchaCookieSetAtKey] = now
-            }
-        }
-    }
-
-    /**
      * One-shot cleanup for removed sources: deletes the harvested antra.hoshi.cfd
-     * session cookie, cf_clearance cookie and username, and arcod's retired banner
-     * flag, so no stale login state lingers on disk. Called once at startup (see
-     * StashApplication). No-op when the keys are absent.
+     * session cookie, cf_clearance cookie and username, arcod's retired banner
+     * flag, the retired custom relay endpoint, the squid.wtf captcha cookie
+     * with its timestamp and the priority list the play order replaced, so no
+     * stale login state or dead setting lingers on disk. Called once at startup (see StashApplication).
+     * No-op when the keys are absent.
      */
     suspend fun purgeRetiredSourceKeys() {
         dataStore.edit { prefs ->
@@ -306,6 +246,10 @@ class LosslessSourcePreferences @Inject constructor(
             prefs.remove(antraCfClearanceKey)
             prefs.remove(antraUsernameKey)
             prefs.remove(arcodRescueDismissedKey)
+            prefs.remove(customLosslessEndpointKey)
+            prefs.remove(squidCaptchaCookieKey)
+            prefs.remove(squidCaptchaSetAtKey)
+            prefs.remove(retiredPriorityKey)
         }
     }
 
@@ -355,26 +299,42 @@ class LosslessSourcePreferences @Inject constructor(
     }
 
     /**
-     * Emits the user's source-id priority order. Falls back to
-     * [DEFAULT_PRIORITY] when no order has been explicitly saved.
+     * The saved play order (add-ons phase 4 §2.8): the keys of `PlayOrder`, in the order the user
+     * dragged them into. Null until the first drag: the order is automatic until then. One order
+     * for streaming and downloads. Deduped and fail-open to automatic: a read error must never
+     * leave the chains without an order.
      */
-    val priorityOrder: Flow<List<String>> = dataStore.data.map { prefs ->
-        prefs[priorityKey]
-            ?.split(",")
-            ?.map { it.trim() }
-            ?.filter { it.isNotEmpty() }
-            ?.ifEmpty { DEFAULT_PRIORITY }
-            ?: DEFAULT_PRIORITY
-    }
+    val playOrder: Flow<List<String>?> = dataStore.data.map { prefs ->
+        prefs[playOrderKey]?.let(::keys)?.takeIf { it.isNotEmpty() }
+    }.distinctUntilChanged().catch { emit(null) }
 
-    /** One-shot read for callers that want the current value without subscribing. */
-    suspend fun priorityOrderNow(): List<String> = priorityOrder.first()
+    suspend fun playOrderNow(): List<String>? = playOrder.first()
 
-    suspend fun setPriorityOrder(order: List<String>) {
+    /** Saves the whole order; null goes back to automatic. */
+    suspend fun setPlayOrder(order: List<String>?) {
         dataStore.edit { prefs ->
-            prefs[priorityKey] = order.joinToString(",")
+            if (order.isNullOrEmpty()) prefs.remove(playOrderKey) else prefs[playOrderKey] = order.distinct().joinToString(",")
         }
     }
+
+    /**
+     * The rows of the play order the user switched off in Settings › Add-ons: `tidal` (the Tidal
+     * rung) and `addon:<id>` for an add-on Stash turns on by default. An add-on the user added
+     * carries its switch in its own sealed entry. Fail-open to "everything on".
+     */
+    val playOrderOff: Flow<Set<String>> = dataStore.data.map { prefs ->
+        prefs[playOrderOffKey]?.let(::keys)?.toSet().orEmpty()
+    }.distinctUntilChanged().catch { emit(emptySet()) }
+
+    suspend fun setPlayOrderOff(key: String, off: Boolean) {
+        dataStore.edit { prefs ->
+            val now = prefs[playOrderOffKey]?.let(::keys)?.toSet().orEmpty()
+            val next = if (off) now + key else now - key
+            if (next.isEmpty()) prefs.remove(playOrderOffKey) else prefs[playOrderOffKey] = next.joinToString(",")
+        }
+    }
+
+    private fun keys(raw: String): List<String> = raw.split(",").map { it.trim() }.filter { it.isNotEmpty() }
 
     /**
      * Minimum acceptable quality. Sources whose [SourceResult.format]
@@ -417,43 +377,12 @@ class LosslessSourcePreferences @Inject constructor(
             }
 
         /**
-         * Default priority order used by fresh installs (no DataStore
-         * entry yet). Existing users with explicitly-saved priority
-         * preserve their value.
-         *
-         * Order:
-         * 1. qbdlx_qobuz — Qobuz Hi-Res FLAC via a direct www.qobuz.com call
-         *    (MD5 request signing with the user's own credentials, or a relay).
-         *    Ranked FIRST: it's
-         *    the fastest lossless path — plain Range-seekable FLAC, no proxy
-         *    operator and no client-side decryption.
-         * 2. tidal_bitchord — Tidal FLAC through a BitChord server (the user's own,
-         *    or Stash's from the signed config). The registry moves it ahead of 1
-         *    when it is the user's own server, none of their own Qobuz is set up and
-         *    the tier is above CD ([LosslessAvailability.ownTidalFirstNow]): their
-         *    endpoint is asked first. Nothing calls [setPriorityOrder] today; if a
-         *    manual order is ever offered, that rule has to respect it, so streaming
-         *    and Settings follow it too.
-         * 3. squid_qobuz — Qobuz Hi-Res FLAC via qobuz.squid.wtf.
-         * 4. kennyy_qobuz — Qobuz Hi-Res FLAC via qobuz.kennyy.com.br.
-         *    3–4 are currently PARKED (hosts down for us) — see
-         *    [LosslessSourceRegistry.PARKED_SOURCE_IDS]; the code + this ranking
-         *    stay so re-enabling is a one-line change when they recover.
-         *
-         * Every rung is user-owned OR build-carried: 1 self-gates off without a
-         * connected account, a custom endpoint or a relay from the signed config,
-         * 2 without a server, and 3 and 4 are parked. With nothing of the user's own
-         * connected, a build carrying a relay config still resolves through 1 with
-         * no user action (see [LosslessAvailability] and [com.stash.data.download.lossless.qbdlx.QbdlxFileUrlRouter]); a
-         * build without one reaches NO lossless source at all and falls back to lossy.
+         * Validates + normalises a relay base URL: must parse as an https URL
+         * (OkHttp's rules — a bad host is rejected here, never at request time),
+         * scheme/host lower-cased, query and fragment dropped, trailing slashes
+         * trimmed. A path prefix is kept (a relay behind a reverse-proxy subpath
+         * is legitimate). Null when unusable.
          */
-        val DEFAULT_PRIORITY: List<String> = listOf(
-            "qbdlx_qobuz",
-            "tidal_bitchord",
-            "squid_qobuz",
-            "kennyy_qobuz",
-        )
-
         fun normaliseEndpoint(raw: String?): String? {
             val u = raw?.trim()?.toHttpUrlOrNull()?.takeIf { it.scheme == "https" } ?: return null
             return u.newBuilder().query(null).fragment(null).build().toString().trimEnd('/')

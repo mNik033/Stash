@@ -127,15 +127,15 @@ class LibraryViewModelPinToHomeTest {
         sharedMixRepository: com.stash.core.data.share.SharedMixRepository = sharedMock(),
     ): LibraryViewModel {
         val playerRepository: PlayerRepository = mock {
-            on { playerState } doReturn MutableStateFlow(PlayerState())
+            MutableStateFlow(PlayerState()).let { s -> on { playerState } doReturn s; on { shownState } doReturn s }
         }
         return LibraryViewModel(
             musicRepository = musicRepository,
             playerRepository = playerRepository,
             tokenManager = mock {
-                on { spotifyAuthState } doReturn MutableStateFlow<AuthState>(AuthState.NotConnected)
                 on { youTubeAuthState } doReturn MutableStateFlow<AuthState>(AuthState.NotConnected)
             },
+            spotifyAccounts = mock { on { spotifyAuthState } doReturn MutableStateFlow<AuthState>(AuthState.NotConnected) },
             playlistImageHelper = mock(),
             localImportCoordinator = mock { on { state } doReturn MutableStateFlow<LocalImportState>(LocalImportState.Idle) },
             streamingPreference = mock {

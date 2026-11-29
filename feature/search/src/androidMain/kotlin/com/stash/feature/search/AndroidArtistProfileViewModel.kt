@@ -1,7 +1,7 @@
 package com.stash.feature.search
 
 import androidx.lifecycle.SavedStateHandle
-import com.stash.core.auth.TokenManager
+import com.stash.core.auth.spotify.SpotifyAccounts
 import com.stash.core.data.cache.AlbumCache
 import com.stash.core.data.cache.ArtistCache
 import com.stash.core.data.prefs.DataSaver
@@ -24,7 +24,7 @@ class AndroidArtistProfileViewModel @Inject constructor(
     streamingPreference: StreamingPreference,
     delegate: TrackActionsDelegate,
     losslessPrefetcher: LosslessUrlPrefetcher,
-    tokenManager: TokenManager,
+    spotifyAccounts: SpotifyAccounts,
     dataSaver: DataSaver,
 ) : ArtistProfileViewModel(
     savedStateHandle = savedStateHandle,
@@ -36,6 +36,6 @@ class AndroidArtistProfileViewModel @Inject constructor(
     streamingPreference = streamingPreference,
     delegate = delegate,
     losslessPrefetcher = losslessPrefetcher,
-    tokenManager = tokenManager,
+    spotifyAccounts = spotifyAccounts,
     dataSaver = dataSaver,
 )

@@ -80,6 +80,7 @@ interface NowPlayingPreference {
 
     val fullArt: Flow<Boolean>
     suspend fun setFullArt(on: Boolean)
+    suspend fun toggleFullArt()
 
     val titleAlign: Flow<NpTitleAlign>
     suspend fun setTitleAlign(align: NpTitleAlign)

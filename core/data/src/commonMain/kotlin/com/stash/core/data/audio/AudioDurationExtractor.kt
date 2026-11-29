@@ -29,4 +29,10 @@ interface AudioDurationExtractor {
      * Reads the embedded album tag from the file, if present.
      */
     fun extractAlbum(filePath: String): String? = null
+
+    /**
+     * Measures how long the file's audio frames actually run in ms (detecting clipped previews
+     * disguised under a full song's header). Null when it cannot be measured.
+     */
+    fun extractFramesMs(filePath: String): Long? = null
 }

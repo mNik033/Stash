@@ -5,6 +5,8 @@ import com.stash.core.common.Clock
 import com.stash.core.common.SystemClock
 import com.stash.data.lyrics.sidecar.AndroidLyricsSidecarWriter
 import com.stash.data.lyrics.sidecar.LyricsSidecarWriter
+import com.stash.data.lyrics.source.AddonLyricsSource
+import com.stash.data.lyrics.source.AppleMusicIdResolver
 import com.stash.data.lyrics.source.AppleTtmlLyricsSource
 import com.stash.data.lyrics.source.InnerTubeLyricsGateway
 import com.stash.data.lyrics.source.InnerTubeLyricsGatewayImpl
@@ -69,15 +71,19 @@ abstract class LyricsModule {
         /**
          * Ordered source chain consumed by `LyricsRepository`. The order
          * defines fallback priority: Apple TTML (word-synced), Spicy Lyrics
-         * (word- or line-synced), LRCLIB (synced LRC), KuGou, InnerTube (plain
-         * text), then lrc.red and Binimum.
+         * (word- or line-synced), LRCLIB (synced LRC), KuGou, the add-ons that offer
+         * lyrics ([AddonLyricsSource]: none in phase 1, so it answers null at once and
+         * asks nothing), InnerTube (plain text), then lrc.red and Binimum.
          *
          * Spicy Lyrics, lrc.red and Binimum are on-demand-only (see
          * `LyricsSource.onDemandOnly`): asked only for a track being played or
          * just downloaded, and their failures count as misses. Spicy sits right
          * after Apple (owner's decision on #837); lrc.red and Binimum come LAST
          * on purpose (#671): they must never delay lyrics an existing source
-         * would return. When an earlier source answers without word timing,
+         * would return. (So Spicy, for a song without a Spotify id or ISRC,
+         * searches lrc.red and iTunes for an id only in the background upgrade
+         * passes; in a first lookup it takes the id Apple's source found.)
+         * When an earlier source answers without word timing,
          * the repository gives the on-demand sources one background follow-up
          * try instead.
          */
@@ -89,6 +95,7 @@ abstract class LyricsModule {
             kugou: KugouLyricsSource,
             ytmusic: YtMusicLyricsSource,
             spicy: SpicyLyricsSource,
+            addons: AddonLyricsSource,
             okHttpClient: OkHttpClient,
             @ApplicationContext context: Context,
             isrcResolver: IsrcResolver,
@@ -100,6 +107,7 @@ abstract class LyricsModule {
                 spicy,
                 lrclib,
                 kugou,
+                addons, // Stash Add-ons v1 (empty in phase 1)
                 ytmusic,
                 IsrcTtmlLyricsSource(
                     okHttpClient, versionName, IsrcTtmlLyricsSource.LRC_RED_ID,
@@ -112,6 +120,14 @@ abstract class LyricsModule {
             )
         }
 
+        @Provides
+        @Singleton
+        fun provideAppleMusicIdResolver(
+            okHttpClient: OkHttpClient,
+            @ApplicationContext context: Context,
+            clock: Clock,
+        ): AppleMusicIdResolver = AppleMusicIdResolver(okHttpClient, versionName(context), clock = clock)
+
         /**
          * Spicy Lyrics through its contributor's proxy, which adds the Spicy key and caches by
          * track id (so no key is in the APK). Same DNS-over-HTTPS as the other lyrics hosts (`LyricsDns`).
@@ -121,10 +137,16 @@ abstract class LyricsModule {
         fun provideSpicyLyricsSource(
             okHttpClient: OkHttpClient,
             @ApplicationContext context: Context,
+            clock: Clock,
+            isrcResolver: IsrcResolver,
+            appleMusicIds: AppleMusicIdResolver,
         ): SpicyLyricsSource = SpicyLyricsSource(
             client = okHttpClient,
             appVersionName = versionName(context),
-            baseUrl = "https://proxy.paraliyzed.net/spicy",
+            baseUrl = SPICY_PROXY_URL,
+            clock = clock,
+            isrcResolver = isrcResolver,
+            appleMusicIds = appleMusicIds,
         )
 
         /** title/artist -> ISRC for the lrc.red/Binimum sources; same DNS, User-Agent and breaker as they use. */
@@ -145,11 +167,12 @@ abstract class LyricsModule {
         fun provideAppleTtmlLyricsSource(
             okHttpClient: OkHttpClient,
             @ApplicationContext context: Context,
+            appleMusicIds: AppleMusicIdResolver,
         ): AppleTtmlLyricsSource {
             val versionName = context.packageManager
                 .getPackageInfo(context.packageName, 0)
                 .versionName ?: "unknown"
-            return AppleTtmlLyricsSource(okHttpClient, versionName)
+            return AppleTtmlLyricsSource(okHttpClient, versionName, appleIds = appleMusicIds)
         }
 
         /** KuGou: synced LRC for most of what LRCLIB misses; between LRCLIB and the plain-text fallback. */
@@ -177,5 +200,8 @@ abstract class LyricsModule {
         @Singleton
         @LrclibBaseUrl
         fun provideLrclibBaseUrl(): String = LrclibLyricsSource.DEFAULT_BASE_URL
+
+        /** The proxy that adds Spicy's key and caches by track id. No trailing slash; the /spicy prefix is the route in server.js. */
+        private const val SPICY_PROXY_URL = "https://proxy.paraliyzed.net/spicy"
     }
 }

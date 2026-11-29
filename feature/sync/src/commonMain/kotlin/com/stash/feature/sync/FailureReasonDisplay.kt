@@ -1,10 +1,12 @@
 package com.stash.feature.sync
 
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Help
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.Folder
-import androidx.compose.material.icons.filled.Help
+import androidx.compose.material.icons.filled.HourglassEmpty
 import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.SdCardAlert
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.WifiOff
 import androidx.compose.ui.graphics.Color
@@ -24,8 +26,10 @@ data class FailureReasonDisplay(
  */
 val FailureReasonDisplayOrder: List<DownloadFailureType> = listOf(
     DownloadFailureType.AUTH_EXPIRED,
+    DownloadFailureType.STORAGE_FULL,
     DownloadFailureType.STORAGE_ERROR,
     DownloadFailureType.NETWORK,
+    DownloadFailureType.RATE_LIMITED,
     DownloadFailureType.PROVIDER_UNAVAILABLE,
     DownloadFailureType.FFMPEG_ERROR,
     DownloadFailureType.UNKNOWN,
@@ -38,6 +42,12 @@ fun DownloadFailureType.display(): FailureReasonDisplay = when (this) {
         groupTitle = "Sign-in expired",
         shortLabel = "Sign-in expired",
     )
+    DownloadFailureType.STORAGE_FULL -> FailureReasonDisplay(
+        icon = Icons.Default.SdCardAlert,
+        tint = Color(0xFFFF8A50),
+        groupTitle = "Device out of space",
+        shortLabel = "Out of space",
+    )
     DownloadFailureType.STORAGE_ERROR -> FailureReasonDisplay(
         icon = Icons.Default.Folder,
         tint = Color(0xFF888888),
@@ -49,6 +59,12 @@ fun DownloadFailureType.display(): FailureReasonDisplay = when (this) {
         tint = Color(0xFF508CFF),
         groupTitle = "Network errors",
         shortLabel = "Network error",
+    )
+    DownloadFailureType.RATE_LIMITED -> FailureReasonDisplay(
+        icon = Icons.Default.HourglassEmpty,
+        tint = Color(0xFF4DB6AC),
+        groupTitle = "YouTube asked us to wait",
+        shortLabel = "Slowed down by YouTube",
     )
     DownloadFailureType.PROVIDER_UNAVAILABLE -> FailureReasonDisplay(
         icon = Icons.Default.CloudOff,
@@ -63,7 +79,7 @@ fun DownloadFailureType.display(): FailureReasonDisplay = when (this) {
         shortLabel = "Encoding error",
     )
     DownloadFailureType.UNKNOWN -> FailureReasonDisplay(
-        icon = Icons.Default.Help,
+        icon = Icons.AutoMirrored.Filled.Help,
         tint = Color(0xFFAAAAAA),
         groupTitle = "Other errors",
         shortLabel = "Unknown error",

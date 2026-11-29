@@ -1,7 +1,7 @@
 package com.stash.feature.settings
 
 /** Where a search result lives; the hub opens that page. */
-enum class SettingsPage { PLAYBACK, AUDIO, LOSSLESS_SOURCES, EQUALIZER, ACCOUNTS, LIBRARY, YOUR_STASH, APPEARANCE, HOME_LAYOUT, ABOUT }
+enum class SettingsPage { PLAYBACK, AUDIO, LOSSLESS_SOURCES, EQUALIZER, ADDONS, ACCOUNTS, LIBRARY, YOUR_STASH, APPEARANCE, HOME_LAYOUT, ABOUT }
 
 /**
  * One searchable setting: its name as the screen shows it, the page it is on,

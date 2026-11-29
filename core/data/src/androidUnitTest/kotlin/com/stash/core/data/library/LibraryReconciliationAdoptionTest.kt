@@ -2,6 +2,7 @@ package com.stash.core.data.library
 
 import com.google.common.truth.Truth.assertThat
 import com.stash.core.auth.TokenManager
+import com.stash.core.auth.spotify.SpotifyAccounts
 import com.stash.core.data.db.dao.DownloadQueueDao
 import com.stash.core.data.db.dao.TrackDao
 import com.stash.core.data.db.dao.TrackExistenceRef
@@ -24,8 +25,7 @@ class LibraryReconciliationAdoptionTest {
 
     private val downloadQueueDao: DownloadQueueDao = mockk(relaxed = true) {
         coEvery { deleteOrphanedQueueEntries() } returns 0
-        coEvery { resetStaleSyncInProgress() } returns 0
-        coEvery { getUnqueuedTrackIds(any()) } returns emptyList()
+        coEvery { getUnqueuedTrackIds(any(), any()) } returns emptyList()
     }
     private val trackDao: TrackDao = mockk(relaxed = true) {
         coEvery { getDownloadedTrackRefs() } returns emptyList()
@@ -33,13 +33,16 @@ class LibraryReconciliationAdoptionTest {
     private val tokenManager: TokenManager = mockk(relaxed = true) {
         coEvery { isAuthenticated(any()) } returns false
     }
+    private val spotifyAccounts: SpotifyAccounts = mockk {
+        coEvery { isSpotifyAuthenticated() } returns false
+    }
 
-    private fun useCase() = LibraryReconciliationUseCase(downloadQueueDao, trackDao, tokenManager, mockk(relaxed = true))
+    private fun useCase() = LibraryReconciliationUseCase(downloadQueueDao, trackDao, tokenManager, spotifyAccounts, mockk(relaxed = true), com.stash.core.data.sync.DownloadJobRegistry())
 
     @Test
     fun `adopter runs before the requeue step`() = runTest {
         var adopted = false
-        coEvery { downloadQueueDao.getUnqueuedTrackIds(any()) } answers {
+        coEvery { downloadQueueDao.getUnqueuedTrackIds(any(), any()) } answers {
             // The requeue query must only see the world AFTER adoption marked
             // on-disk files as downloaded — otherwise a reinstalled library is
             // queued for a full re-download in the same pass that adopts it.
@@ -53,7 +56,7 @@ class LibraryReconciliationAdoptionTest {
 
         coVerifyOrder {
             trackDao.getDownloadedTrackRefs()
-            downloadQueueDao.getUnqueuedTrackIds(any())
+            downloadQueueDao.getUnqueuedTrackIds(any(), any())
         }
         assertThat(adopted).isTrue()
     }

@@ -23,6 +23,7 @@ kotlin {
             implementation(project(":core:common"))
             implementation(project(":core:data"))
             implementation(project(":core:network"))
+            implementation(project(":core:addons"))
             implementation(project(":data:ytmusic"))
             implementation(project(":data:download"))
 

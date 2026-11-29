@@ -26,6 +26,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.CastConnected
 import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.SkipNext
@@ -69,7 +70,6 @@ import com.stash.core.common.primaryArtist
 import com.stash.core.media.listen.ListenTogetherState
 import com.stash.core.model.RepeatMode
 import com.stash.core.ui.ambient.LocalAlbumChrome
-import com.stash.core.ui.components.ListenTogetherRole
 import com.stash.core.ui.components.LocalListenTogetherRole
 import com.stash.core.ui.components.chromeGlass
 import com.stash.core.ui.components.motion.pressScale
@@ -151,6 +151,9 @@ fun MiniPlayer(
     val position = viewModel.positionMs.collectAsStateWithLifecycle()
     val together by listen.state.collectAsStateWithLifecycle()
     val room = together as? ListenTogetherState.InRoom
+    // Sessions: in a station's session the card says which station and that it's live, and a listener's close leaves.
+    val inSession = room?.session != null
+    val miniSession = rememberMiniSessionUi()
     val chrome = LocalAlbumChrome.current
 
     AnimatedVisibility(
@@ -162,7 +165,7 @@ fun MiniPlayer(
         val track = uiState.currentTrack
         // Swipe the song sideways to skip, with Now Playing's art threshold (rememberSwipeToSkip).
         // A listener can't skip the room's song; a host's skips go to the room, which decides.
-        val isListener = LocalListenTogetherRole.current == ListenTogetherRole.LISTENER
+        val isListener = LocalListenTogetherRole.current.isGuest
         val repeatAll = uiState.repeatMode == RepeatMode.ALL
         val canNext = room != null || hasNextInQueue(uiState.queueSongsBefore + uiState.queue.size + uiState.queueSongsAfter, uiState.queueSongsBefore + uiState.currentIndex, repeatAll)
         val canPrevious = room != null || hasPreviousInQueue(uiState.queueSongsBefore + uiState.queue.size + uiState.queueSongsAfter, uiState.queueSongsBefore + uiState.currentIndex, repeatAll)
@@ -335,7 +338,26 @@ fun MiniPlayer(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
-                            if (playOnLine != null) {
+                            if (inSession && room != null) {
+                                // "● Maya's Desk Radio · LIVE · 14" (UX spec 2026-11-20 §4.6): the room carries on here.
+                                val listeners = room.session?.listeners ?: 0
+                                val name = miniSession.stationName ?: stringResource(NowPlayingR.string.room_station)
+                                androidx.compose.foundation.layout.Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Box(Modifier.size(6.dp).background(Color(0xFFF05252), CircleShape))
+                                    Spacer(Modifier.size(5.dp))
+                                    Text(
+                                        text = if (listeners > 0) {
+                                            stringResource(NowPlayingR.string.mini_session_live_count, name, listeners)
+                                        } else {
+                                            stringResource(NowPlayingR.string.mini_session_live, name)
+                                        },
+                                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp, lineHeight = 16.sp),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            } else if (playOnLine != null) {
                                 // "Chrome on Windows" in the accent, as Spotify's device line; a tap opens Play on.
                                 androidx.compose.foundation.layout.Row(
                                     verticalAlignment = Alignment.CenterVertically,
@@ -369,7 +391,8 @@ fun MiniPlayer(
                     }
                 }
 
-                room?.let { MiniSessionFaces(it) }
+                // A private room's faces; a session's card says the station instead, and keeps the room for the title.
+                room?.takeIf { !inSession }?.let { MiniSessionFaces(it) }
 
                 // The controls keep the web's visual sizes (36 / 40 / 36, 10dp apart) inside 48dp
                 // touch slots set edge to edge: half a slot's spare width on each side makes the
@@ -446,7 +469,17 @@ fun MiniPlayer(
 
                     // Skip next. A Listen Together listener can't skip the room's song: the slot stays, empty,
                     // so play/pause doesn't move when the host role changes hands.
-                    if (LocalListenTogetherRole.current == ListenTogetherRole.LISTENER) {
+                    if (inSession && room?.isHost == false) {
+                        // A session listener's close: Leave, with the room's rule (the sheet after 2 minutes or more).
+                        MiniIconButton(onClick = miniSession.onLeave) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = stringResource(NowPlayingR.string.room_leave),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                    } else if (LocalListenTogetherRole.current.isGuest) {
                         Spacer(Modifier.size(MiniTouchTarget))
                     } else {
                         MiniIconButton(onClick = viewModel::onSkipNext) {

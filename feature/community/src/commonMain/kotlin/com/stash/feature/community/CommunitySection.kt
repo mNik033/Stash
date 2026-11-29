@@ -26,19 +26,31 @@ import com.stash.core.ui.components.SectionHeader
  * "Share yours" card (the picker). Skeletons while the first list loads (the Share card already there), a card with
  * Retry and "Share something" when it can't, "Be the first" when there's nothing: there's always a way to post.
  * Composed only while Community is on, so nothing here runs, or asks the Worker anything, while it's off.
+ *
+ * Sessions (UX spec 2026-11-20 §3), once the Worker says it's on: Your stations and Live now sit above the posts,
+ * which then get a small label of their own. Until then nothing about Sessions shows and this is the section it was.
+ * [onOpenPlayer] opens the player on the room after a card's tune-in; [onOpenSessions] is Live now's way to every
+ * session; [onOpenStation] opens a followed station that isn't on the air.
  */
 @Composable
 fun CommunitySection(
     onOpenPost: (String) -> Unit,
     onSeeAll: () -> Unit,
     onPost: () -> Unit,
+    onOpenPlayer: () -> Unit = {},
+    onOpenSessions: () -> Unit = {},
+    onOpenStation: (String) -> Unit = {},
     viewModel: CommunityViewModel = communityViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     // Each time Home resumes (first open, back from another screen or from the background) the ages catch up and
-    // the list reloads; the ViewModel throttles the reload.
-    LifecycleResumeEffect(Unit) { now = System.currentTimeMillis(); viewModel.onShown(); onPauseOrDispose {} }
+    // the lists reload; the ViewModels throttle the reloads.
+    LifecycleResumeEffect(Unit) {
+        now = System.currentTimeMillis()
+        viewModel.onShown()
+        onPauseOrDispose {}
+    }
     CommunitySnackbar(state.message, viewModel::messageShown)
     CommunitySnackbar(voteNoteText(state.voteNote), viewModel::voteNoteShown)
     val gutter = Modifier.padding(horizontal = 20.dp)
@@ -50,7 +62,15 @@ fun CommunitySection(
             actionText = CommunityStrings.SEE_ALL,
             onActionClick = onSeeAll,
         )
-        when (val ui = listUi(state, segment = null, now = now)) {
+        val ui = listUi(state, segment = null, now = now)
+        CommunitySessionsHeader(
+            now = now,
+            showAllPostsLabel = ui is ListUi.Ready && !ui.thisWeek,
+            onOpenPlayer = onOpenPlayer,
+            onOpenSessions = onOpenSessions,
+            onOpenStation = onOpenStation,
+        )
+        when (ui) {
             ListUi.Loading -> {
                 HeroSkeleton(gutter)
                 Spacer(Modifier.height(16.dp))

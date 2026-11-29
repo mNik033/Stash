@@ -11,6 +11,8 @@ android {
     testOptions {
         unitTests {
             isReturnDefaultValues = true
+            // Robolectric (the token store's tests: android.util.Base64 behind every blob).
+            isIncludeAndroidResources = true
         }
     }
 }
@@ -48,4 +50,8 @@ kotlin {
 dependencies {
     kspAndroid(libs.hilt.android.compiler)
     kspDesktop(libs.dagger.compiler)
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.10.1")
+    testImplementation(libs.mockk)
+    testImplementation(libs.robolectric)
 }

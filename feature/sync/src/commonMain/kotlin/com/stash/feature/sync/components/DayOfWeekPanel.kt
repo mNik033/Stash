@@ -26,6 +26,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.stash.core.data.sync.DayOfWeekSet
 import com.stash.core.ui.theme.StashTheme
+import com.stash.feature.sync.SyncR
+import com.stash.feature.sync.stringResource
 import java.time.DayOfWeek
 
 @Composable
@@ -44,7 +46,7 @@ fun DayOfWeekPanel(
     ) {
         Column(modifier = Modifier.padding(12.dp)) {
             Text(
-                text = "REPEAT ON",
+                text = stringResource(SyncR.string.sync_schedule_repeat_on),
                 style = MaterialTheme.typography.labelSmall,
                 color = StashTheme.extendedColors.purpleLight,
                 fontWeight = FontWeight.SemiBold,
@@ -64,9 +66,9 @@ fun DayOfWeekPanel(
             }
             Spacer(Modifier.height(10.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                PresetChip("Daily", selection.isDaily) { onSelectionChanged(DayOfWeekSet.EVERY_DAY) }
-                PresetChip("Weekdays", selection.isWeekdays) { onSelectionChanged(DayOfWeekSet.WEEKDAYS) }
-                PresetChip("Weekends", selection.isWeekends) { onSelectionChanged(DayOfWeekSet.WEEKENDS) }
+                PresetChip(stringResource(SyncR.string.sync_schedule_preset_daily), selection.isDaily) { onSelectionChanged(DayOfWeekSet.EVERY_DAY) }
+                PresetChip(stringResource(SyncR.string.sync_schedule_preset_weekdays), selection.isWeekdays) { onSelectionChanged(DayOfWeekSet.WEEKDAYS) }
+                PresetChip(stringResource(SyncR.string.sync_schedule_preset_weekends), selection.isWeekends) { onSelectionChanged(DayOfWeekSet.WEEKENDS) }
             }
         }
     }

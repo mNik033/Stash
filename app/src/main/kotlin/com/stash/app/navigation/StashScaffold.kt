@@ -72,7 +72,6 @@ import androidx.navigation.compose.rememberNavController
 import com.stash.app.RequestNotificationPermissionOnce
 import com.stash.data.download.lossless.quota.LosslessQuotaNotice
 import com.stash.data.download.lossless.quota.LosslessQuotaText
-import com.stash.data.download.lossless.squid.CaptchaExpiredNotifier
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import com.stash.feature.nowplaying.MiniPlayer
@@ -111,6 +110,8 @@ fun StashScaffold(
     losslessNotices: Flow<LosslessQuotaNotice> = emptyFlow(),
     tidyNotices: Flow<Int?> = emptyFlow(),
     onTidyNoticeShown: suspend () -> Unit = {},
+    clipNotices: Flow<Int?> = emptyFlow(),
+    onClipNoticeShown: suspend () -> Unit = {},
 ) {
     val navController = rememberNavController()
     val navBackStackEntry by navController.currentBackStackEntryAsState()
@@ -237,8 +238,6 @@ fun StashScaffold(
     }
 
     // Process notification deep-link extras handed in from MainActivity.
-    // Only one target right now (the captcha verifier); easy to extend
-    // when more deep-link surfaces show up.
     // The update sheet, over every screen (in-app updates): shown inside the album colours below.
     val updateViewModel: com.stash.feature.settings.update.UpdateViewModel = androidx.hilt.navigation.compose.hiltViewModel()
 
@@ -249,26 +248,12 @@ fun StashScaffold(
                 PlayerSheetDeepLink.handle(pendingDeepLink, playerSheet)
                 onDeepLinkConsumed()
             }
-            CaptchaExpiredNotifier.DEEP_LINK_TARGET -> {
-                // Push Settings onto the back stack BEFORE the captcha screen.
-                // SquidWtfCaptchaRoute reaches into the SettingsViewModel via
-                // `navController.getBackStackEntry(SettingsRoute)` to share the
-                // ViewModel's cookie-write callback — that throws
-                // IllegalArgumentException ("No destination with route
-                // SettingsRoute in BackStack") if Settings isn't already on the
-                // stack. Cold-start from a notification has no stack history,
-                // so we synthesize the parent here. When the user closes the
-                // captcha screen they land on Settings — natural UX.
-                navController.navigate(SettingsRoute) {
-                    launchSingleTop = true
-                }
-                navController.navigate(SquidWtfCaptchaRoute) {
-                    launchSingleTop = true
-                }
-                onDeepLinkConsumed()
-            }
             com.stash.app.MainActivity.DEEP_LINK_OPEN_UPDATE -> {
                 updateViewModel.ask()
+                onDeepLinkConsumed()
+            }
+            com.stash.app.MainActivity.DEEP_LINK_OPEN_DOWNLOADS -> {
+                navController.navigate(DownloadManagementRoute) { launchSingleTop = true }
                 onDeepLinkConsumed()
             }
             null -> Unit
@@ -282,8 +267,18 @@ fun StashScaffold(
                 } else if (pendingDeepLink.startsWith(com.stash.app.MainActivity.DEEP_LINK_LISTEN_PREFIX)) {
                     val code = pendingDeepLink.removePrefix(com.stash.app.MainActivity.DEEP_LINK_LISTEN_PREFIX)
                     navController.navigate(ListenJoinRoute(code))
+                } else if (pendingDeepLink.startsWith(com.stash.app.MainActivity.DEEP_LINK_STATION_PREFIX)) {
+                    // A station's link: its page, which says so itself when Sessions isn't available.
+                    val id = pendingDeepLink.removePrefix(com.stash.app.MainActivity.DEEP_LINK_STATION_PREFIX)
+                    // In place of a station page already open: launchSingleTop would keep that page's own station
+                    // (its ViewModel read the id when it was made), and Tune in there would join the wrong one.
+                    navController.navigate(StationRoute(id)) { popUpTo<StationRoute> { inclusive = true } }
                 } else if (pendingDeepLink.startsWith(com.stash.app.MainActivity.DEEP_LINK_MUSIC_LINK_PREFIX)) {
                     navController.navigate(LinkImportRoute(pendingDeepLink.removePrefix(com.stash.app.MainActivity.DEEP_LINK_MUSIC_LINK_PREFIX)))
+                } else if (pendingDeepLink.startsWith(com.stash.app.MainActivity.DEEP_LINK_ADDON_LINK_PREFIX)) {
+                    // An add-on's link shared to Stash: Add from a link, at its preview. Nothing is added by this.
+                    val link = pendingDeepLink.removePrefix(com.stash.app.MainActivity.DEEP_LINK_ADDON_LINK_PREFIX)
+                    navController.navigate(SettingsAddonAddRoute(link = link)) { launchSingleTop = true }
                 } else if (pendingDeepLink.startsWith(com.stash.app.MainActivity.DEEP_LINK_WEB_LINK_PREFIX)) {
                     val link = pendingDeepLink.removePrefix(com.stash.app.MainActivity.DEEP_LINK_WEB_LINK_PREFIX)
                     navController.navigate(WebLinkRoute(link))
@@ -333,6 +328,20 @@ fun StashScaffold(
             }
         }
     }
+    // The one-time check for clips found songs saved as a short clip and downloads them again: once, as above.
+    LaunchedEffect(lifecycleOwner, clipNotices) {
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            clipNotices.collect { n ->
+                if (n == null || n <= 0) return@collect
+                snackbarHostState.showSnackbar(
+                    message = context.resources.getQuantityString(com.stash.app.R.plurals.clips_downloading_again, n, n),
+                    withDismissAction = true,
+                    duration = SnackbarDuration.Long,
+                )
+                onClipNoticeShown()
+            }
+        }
+    }
 
     // Community (and any screen without its own host) shows its lines on this snackbar, above the bottom chrome.
     val appSnackbar = rememberAppSnackbar(snackbarHostState)
@@ -347,6 +356,13 @@ fun StashScaffold(
     ) {
     // "Save to Google Drive" in every song, album and playlist menu while Drive is connected.
     CloudSaveHost {
+    // Sessions: one Go live for the Sessions screen, Your station and Now Playing, with its first-time sheet over
+    // them all. On the air, the player opens on the session.
+    com.stash.feature.nowplaying.session.GoLiveHost(onOpened = { playerSheet.expand() }) {
+    // The sheet after leaving a session, and the room's lines, once for the app.
+    com.stash.feature.nowplaying.session.SessionLeaveHost()
+    // The recap of a session that ended around this phone.
+    com.stash.feature.nowplaying.session.SessionRecapHost()
     CompositionLocalProvider(
         LocalChromeHazeState provides hazeState,
         LocalPlayerSheet provides playerSheet,
@@ -580,6 +596,7 @@ fun StashScaffold(
     }
     }
     }
+    } // GoLiveHost
     }
     }
     }

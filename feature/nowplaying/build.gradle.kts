@@ -68,6 +68,8 @@ dependencies {
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.10.1")
     testImplementation("app.cash.turbine:turbine:1.1.0")
     testImplementation(libs.mockk)
+    // GoLiveViewModelTest, and the session tests after it, read as the other Sessions tests do.
+    testImplementation(libs.truth)
     testImplementation(libs.androidx.test.core)
     testImplementation(libs.robolectric)
     testImplementation("androidx.compose.ui:ui-test-junit4")

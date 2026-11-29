@@ -68,6 +68,23 @@ data class SpotifySyncPlaylist(
     val stackSongs: Boolean = false,
     /** A saved album ([com.stash.core.data.album.SavedAlbums]): its account page lists it under Albums, never Playlists. */
     val album: Boolean = false,
+    /**
+     * Which Spotify account it is filed under (`playlists.spotify_account`): null for the main
+     * (connected) account, an other account's tag ([SpotifyOtherAccount.tag]) for that one's.
+     */
+    val spotifyAccount: String? = null,
+)
+
+/**
+ * One of the other Spotify accounts (plan 2026-11-04 §3.7): its own card ("Spotify · Sam") and
+ * page on the Sync tab, beside the main account's.
+ */
+data class SpotifyOtherAccount(
+    val id: Long,
+    val tag: String,
+    val name: String,
+    val syncAlbums: Boolean,
+    val syncMixes: Boolean,
 )
 
 /**
@@ -110,8 +127,12 @@ data class SyncUiState(
     val soundCloudConnected: Boolean = false,
     val recentSyncs: List<SyncHistoryInfo> = emptyList(),
     val isSyncing: Boolean = false,
-    /** Spotify playlists available for sync preference toggles. */
+    /** Spotify playlists available for sync preference toggles: every Spotify account's ([SpotifySyncPlaylist.spotifyAccount]). */
     val spotifyPlaylists: List<SpotifySyncPlaylist> = emptyList(),
+    /** The other Spotify accounts, in the order they were added; each has its own card and page. */
+    val spotifyOtherAccounts: List<SpotifyOtherAccount> = emptyList(),
+    /** True once [spotifyOtherAccounts] has been read: an other account's page waits for it. */
+    val spotifyOtherAccountsLoaded: Boolean = false,
     /** YouTube Music playlists available for sync preference toggles. */
     val youTubePlaylists: List<YouTubeSyncPlaylist> = emptyList(),
     val soundCloudPlaylists: List<YouTubeSyncPlaylist> = emptyList(),

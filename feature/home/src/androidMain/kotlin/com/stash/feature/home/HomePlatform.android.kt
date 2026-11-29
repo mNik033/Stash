@@ -67,6 +67,8 @@ class AndroidHomeShelvesViewModel @Inject constructor(
     streamingPreference: com.stash.core.data.prefs.StreamingPreference,
     homeSectionsPreference: com.stash.core.data.prefs.HomeSectionsPreference,
     connectivity: com.stash.core.media.streaming.ConnectivityMonitor,
+    delegate: com.stash.core.media.actions.TrackActionsDelegate,
+    albumCache: com.stash.core.data.cache.AlbumCache,
 ) : HomeShelvesViewModel(
     newFromArtistsRepository = newFromArtistsRepository,
     becauseYouLikeRepository = becauseYouLikeRepository,
@@ -75,6 +77,8 @@ class AndroidHomeShelvesViewModel @Inject constructor(
     streamingPreference = streamingPreference,
     homeSectionsPreference = homeSectionsPreference,
     connectivity = connectivity,
+    delegate = delegate,
+    albumCache = albumCache,
 )
 
 @HiltViewModel
@@ -99,7 +103,7 @@ actual fun playlistBrowseViewModel(genre: String): PlaylistBrowseViewModel = hil
 actual fun rememberWordmarkPainter(): Painter? = painterResource(id = R.drawable.wordmark_stash)
 
 @Composable
-actual fun rememberVinylRecordPainter(): Painter? = painterResource(id = R.drawable.vinyl_record)
+actual fun rememberVinylRecordPainter(): Painter? = null
 
 @Composable
 actual fun rememberDiscordPainter(): Painter? = painterResource(id = com.stash.core.ui.R.drawable.ic_brand_discord)

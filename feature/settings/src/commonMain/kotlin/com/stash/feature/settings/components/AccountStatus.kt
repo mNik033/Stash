@@ -13,27 +13,13 @@ internal data class AccountStatus(
     val offerReconnect: Boolean = false,
 )
 
-/**
- * What an account card says about [authState]. [expired] is the last sync's
- * probe verdict for this source: the credential is still stored (so the auth
- * state reads Connected) but the service rejected it. "Connected as X" with
- * only a red Disconnect was the wrong thing to show then: the listener's next
- * step is to sign in again, so the card says so and leads with Reconnect.
- *
- * The flag only counts while Connected. A stale flag on a source that has
- * since been disconnected (or is mid sign-in) must not override what the card
- * otherwise shows.
- */
+/** Platform-neutral version of [accountStatus] for KMP callers without Android Resources. */
 internal fun accountStatus(authState: AuthState, expired: Boolean): AccountStatus = when (authState) {
     is AuthState.Connected -> {
         val name = authState.user.displayName
         if (expired) {
             AccountStatus(
-                text = if (name.isBlank()) {
-                    "Session expired. Reconnect to keep syncing."
-                } else {
-                    "Session expired for $name. Reconnect to keep syncing."
-                },
+                text = if (name.isBlank()) "Session expired" else "Session expired ($name)",
                 tone = AccountStatusTone.EXPIRED,
                 offerReconnect = true,
             )
@@ -41,7 +27,7 @@ internal fun accountStatus(authState: AuthState, expired: Boolean): AccountStatu
             AccountStatus("Connected as $name", AccountStatusTone.CONNECTED)
         }
     }
-    is AuthState.Connecting -> AccountStatus("Connecting...", AccountStatusTone.NEUTRAL)
+    is AuthState.Connecting -> AccountStatus("Connecting…", AccountStatusTone.NEUTRAL)
     is AuthState.Error -> AccountStatus(authState.message, AccountStatusTone.ERROR)
     AuthState.NotConnected -> AccountStatus("Not connected", AccountStatusTone.NEUTRAL)
 }

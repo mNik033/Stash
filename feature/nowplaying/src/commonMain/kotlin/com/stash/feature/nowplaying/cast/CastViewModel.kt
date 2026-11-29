@@ -2,6 +2,7 @@ package com.stash.feature.nowplaying.cast
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.stash.core.common.Log
 import com.stash.core.media.cast.BrowserOutput
 import com.stash.core.media.cast.BrowserOutputs
 import com.stash.core.media.cast.BrowserSession
@@ -9,6 +10,11 @@ import com.stash.core.media.cast.CastConnection
 import com.stash.core.media.cast.CastDevice
 import com.stash.core.media.cast.CastDevices
 import com.stash.core.media.cast.CastRemote
+import com.stash.core.media.computer.ComputerOutput
+import com.stash.core.media.computer.ComputerRemoteController
+import com.stash.core.media.handoff.HandoffSongRestorer
+import kotlinx.coroutines.flow.map
+import javax.inject.Inject
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
@@ -33,9 +39,13 @@ data class PlayOnState(
     val browser: BrowserSession? = null,
     /** The space has a linked browser: "Play on" shows even on a phone without Cast. */
     val hasBrowser: Boolean = false,
+    /** The linked computer this phone is the remote for ("Stash on DESKTOP"), or null. */
+    val computer: String? = null,
+    /** The space has a linked computer. */
+    val hasComputer: Boolean = false,
 ) {
-    /** The button (and the ⋮ row) shows: the phone can Cast, or there is a browser to play on. */
-    val available: Boolean get() = connection != CastConnection.Unavailable || hasBrowser || browser != null
+    /** The button (and the ⋮ row) shows: the phone can Cast, or there is a browser or a computer to play on. */
+    val available: Boolean get() = connection != CastConnection.Unavailable || hasBrowser || browser != null || hasComputer
 
     /** The phone can Cast: the sheet lists speakers. */
     val castSupported: Boolean get() = connection != CastConnection.Unavailable
@@ -45,7 +55,8 @@ data class PlayOnState(
 
     /** The device the music plays on, once it does ("Chrome on Windows", "Living Room"); null on this phone. */
     val playingOn: String?
-        get() = browser?.takeIf { it.link != BrowserSession.Link.STARTING }?.name ?: (connection as? CastConnection.Connected)?.deviceName
+        get() = browser?.takeIf { it.link != BrowserSession.Link.STARTING }?.name ?: computer
+            ?: (connection as? CastConnection.Connected)?.deviceName
 
     /** The device the music is on its way to ("Starting on…", "Connecting to…"); null otherwise. */
     val startingOn: String?
@@ -59,6 +70,10 @@ data class PlayOnState(
 open class CastViewModel(
     private val devices: CastDevices,
     private val browsers: BrowserOutputs = BrowserOutputs.None,
+    // Tests leave these: no linked computer, and no player to move music from.
+    private val computers: ComputerRemoteController = ComputerRemoteController.Unlinked,
+    private val player: com.stash.core.media.PlayerRepository? = null,
+    private val restorer: HandoffSongRestorer? = null,
 ) : ViewModel() {
     val connection: StateFlow<CastConnection> = devices.connection
 
@@ -77,8 +92,27 @@ open class CastViewModel(
      */
     val phoneOnly: StateFlow<Set<Long>> = browsers.phoneOnly
 
+    /** The linked computers, and whether Stash is open on each. */
+    val computerList: StateFlow<List<ComputerOutput>> = computers.outputs
+
+    /** The computer this phone is the remote for, by device id, or null. */
+    val computerDevice: StateFlow<String?> = computers.attachedComputer.map { it?.device }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    /** That computer's volume (0..1), or null. */
+    val computerVolume: StateFlow<Float?> = computers.attachedComputer.map { it?.volume?.toFloat() }.distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
     /** Where the music plays. */
-    val playOn: StateFlow<PlayOnState> = combine(devices.connection, browsers.session, browsers.hasBrowser, ::PlayOnState)
+    val playOn: StateFlow<PlayOnState> = combine(
+        devices.connection,
+        browsers.session,
+        browsers.hasBrowser,
+        computers.attachedComputer,
+        computers.outputs,
+    ) { connection, session, hasBrowser, computer, list ->
+        PlayOnState(connection, session, hasBrowser, computer?.name, list.isNotEmpty())
+    }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), PlayOnState(devices.connection.value))
 
     /** The speaker's volume (0..1) while connected, else null. */
@@ -122,13 +156,57 @@ open class CastViewModel(
     fun disconnect() = devices.disconnect()
     fun setVolume(level: Float) = devices.remote.value?.setVolume(level)
 
+    /**
+     * Plays on the computer [output] (it keeps the queue; this phone is its remote): what plays here moves there and this
+     * phone pauses. False when Stash isn't open there any more.
+     */
+    fun connectComputer(output: ComputerOutput): Boolean {
+        // One output at a time: a browser or a speaker playing this phone's queue hands it back first.
+        if (browsers.session.value != null) browsers.disconnect()
+        if (devices.connection.value is CastConnection.Connected || devices.connection.value is CastConnection.Connecting) {
+            devices.disconnect()
+        }
+        if (!output.live) return false
+        val s = player?.playerState?.value ?: return false
+        val moving = s.currentTrack != null && (s.playWhenReady || s.isPlaying)
+        viewModelScope.launch {
+            // This phone pauses first: once the computer is picked, a pause would go to the computer.
+            if (moving) player?.pause()
+            computers.pick(
+                output.device,
+                if (moving) s.queue else emptyList(),
+                s.currentIndex,
+                s.positionMs,
+                playing = true,
+                source = s.source,
+            )
+        }
+        return true
+    }
+
+    fun setComputerVolume(level: Float) = computers.setVolume(level)
+
     /** Plays the queue on [browser]: false when it can't be picked after all (its tab closed meanwhile). */
     fun connectBrowser(browser: BrowserOutput): Boolean = browsers.connect(browser.device)
 
     fun setBrowserVolume(level: Float) = browsers.remote.value?.setVolume(level)
 
-    /** "This phone": whatever plays elsewhere comes back here; a browser's music carries on (owner's decision D2). */
-    fun playHere() {
+    /**
+     * "This phone": whatever plays elsewhere comes back here; a browser's music carries on (owner's decision D2), and so does a
+     * computer's: it pauses there and its queue plays on here from where it was ([carryOver] false: a song of this phone's is
+     * about to play instead).
+     */
+    fun playHere(carryOver: Boolean = true) {
+        if (computers.isAttached()) {
+            val was = computers.leave()
+            val restore = restorer
+            if (carryOver && was != null && restore != null) {
+                viewModelScope.launch {
+                    val result = restore.restoreSongs(was.songs, was.positionMs, was.from, was.repeat) { note -> Log.i(TAG, note) }
+                    Log.i(TAG, "the computer's queue came here: $result")
+                }
+            }
+        }
         if (browsers.session.value != null) browsers.disconnect()
         if (devices.connection.value is CastConnection.Connected || devices.connection.value is CastConnection.Connecting) {
             devices.disconnect()
@@ -140,7 +218,7 @@ open class CastViewModel(
      * playback service holds the queue again, so the song plays here instead of being stepped over on the browser.
      */
     fun playHereThen(then: () -> Unit) {
-        playHere()
+        playHere(carryOver = false)
         viewModelScope.launch {
             withTimeoutOrNull(BACK_ON_PHONE_MS) { browsers.served.first { !it } }
             then()
@@ -152,6 +230,8 @@ open class CastViewModel(
     }
 
     private companion object {
+        const val TAG = "PlayOn"
+
         /** Coming back is a few calls on the main thread; this only keeps a tap from waiting forever on a stopped service. */
         const val BACK_ON_PHONE_MS = 3_000L
     }

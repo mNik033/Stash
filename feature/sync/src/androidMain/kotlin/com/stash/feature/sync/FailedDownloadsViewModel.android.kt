@@ -6,6 +6,7 @@ import com.stash.core.data.blocklist.BlockSource
 import com.stash.core.data.blocklist.BlocklistGuard
 import com.stash.core.data.db.dao.DownloadQueueDao
 import com.stash.core.data.db.dao.TrackDao
+import com.stash.core.data.sync.DownloadQueueResumer
 import com.stash.core.data.sync.SingleTrackDownloadEnqueuer
 import com.stash.core.model.DownloadFailureType
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -22,6 +23,7 @@ actual open class FailedDownloadsViewModel @Inject constructor(
     private val trackDao: TrackDao,
     private val downloadEnqueuer: SingleTrackDownloadEnqueuer,
     private val blocklistGuard: BlocklistGuard,
+    private val resumer: DownloadQueueResumer,
 ) : ViewModel() {
 
     actual val uiState: StateFlow<FailedDownloadsUiState> =
@@ -45,21 +47,22 @@ actual open class FailedDownloadsViewModel @Inject constructor(
     actual fun retry(queueId: Long) {
         viewModelScope.launch {
             val claimed = downloadQueueDao.atomicallyClaimForRetry(queueId)
-            if (claimed == 1) downloadEnqueuer.enqueue(queueId)
+            if (claimed == 1) {
+                resumer.clearHold()
+                downloadEnqueuer.enqueue(queueId)
+            }
         }
     }
 
     actual fun retryGroup(type: DownloadFailureType) {
         viewModelScope.launch {
-            downloadQueueDao.atomicallyClaimGroupForRetry(type)
-                .forEach { downloadEnqueuer.enqueue(it) }
+            resumer.retryClaimed(downloadQueueDao.atomicallyClaimGroupForRetry(type))
         }
     }
 
     actual fun retryAll() {
         viewModelScope.launch {
-            downloadQueueDao.atomicallyClaimAllForRetry()
-                .forEach { downloadEnqueuer.enqueue(it) }
+            resumer.retryClaimed(downloadQueueDao.atomicallyClaimAllForRetry())
         }
     }
 

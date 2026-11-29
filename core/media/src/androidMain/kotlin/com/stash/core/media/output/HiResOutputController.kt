@@ -18,6 +18,8 @@ import com.stash.core.data.prefs.HiResOutputPreference
 import com.stash.core.media.equalizer.EqController
 import com.stash.core.media.equalizer.LoudnessController
 import com.stash.core.media.equalizer.dsp.dspActivation
+import com.stash.core.media.tuning.TuningController
+import com.stash.core.model.TuningMath
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArraySet
@@ -32,6 +34,8 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -121,6 +125,19 @@ class OutputSession(
      * Null until the player's first song has been looked up.
      */
     @Volatile var trackGainDb: Float? = null
+
+    /**
+     * How far THIS player's current song sits from the 440 grid, in cents, as measured (true tuning): Tuning
+     * shifts by the chosen reference over the song's own tuning. 0 for a standard recording and for a song with
+     * no reading. Per player for the reason [trackGainDb] is: a crossfade plays two songs at once.
+     */
+    @Volatile var tuningCents: Float = 0f
+
+    /**
+     * True while this player's song has no stored reading and is being measured as it plays
+     * ([com.stash.core.media.tuning.LiveTuning]): its audio goes to the song monitor.
+     */
+    @Volatile var tuningLive: Boolean = false
 }
 
 /**
@@ -153,6 +170,7 @@ actual class HiResOutputController @Inject constructor(
     preference: HiResOutputPreference,
     eqController: EqController,
     loudnessController: LoudnessController,
+    private val tuning: TuningController,
 ) {
     private val audioManager: AudioManager = context.getSystemService(AudioManager::class.java)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -181,10 +199,15 @@ actual class HiResOutputController @Inject constructor(
         output.map { it?.mixer == MixerPath.BIT_PERFECT }
             .stateIn(scope, SharingStarted.Eagerly, false)
 
-    /** The listener-facing explanation of [output], ready for the signal-path sheet. */
+    /**
+     * The listener-facing explanation of [output], ready for the signal-path sheet. Tuning as the
+     * stream really does it ([OutputPathState.tuningHz]), not as chosen: a stream whose stage
+     * couldn't be built, or a paused one still waiting for its rebuild, isn't called retuned.
+     */
     actual val signalPath: StateFlow<SignalVerdict?> =
-        combine(source, output, dspActive) { s, o, d -> SignalPathExplainer.explain(s, o, d) }
-            .stateIn(scope, SharingStarted.Eagerly, null)
+        combine(source, output, dspActive) { s, o, d ->
+            SignalPathExplainer.explain(s, o, d, tuningHz = o?.tuningHz)
+        }.stateIn(scope, SharingStarted.Eagerly, null)
 
     /** Listen Together holds bit-perfect off for its session; see [setBitPerfectHeld]. */
     @Volatile private var bitPerfectHeld = false
@@ -212,6 +235,20 @@ actual class HiResOutputController @Inject constructor(
 
     init {
         scope.launch { preference.mode.collect(::onModeChanged) }
+        // Tuning on or off changes what a bit-perfect request can get. (The streams themselves
+        // notice the change on their next write and rebuild; see StashAudioOutput.)
+        scope.launch {
+            tuning.effectiveHz.map { TuningMath.isRetuned(it) }.distinctUntilChanged().drop(1)
+                .collect { onTuningChanged() }
+        }
+        // A stream whose pitch stage couldn't be built plays untuned: plan again without tuning
+        // (back to bit-perfect where that was given up for it).
+        scope.launch {
+            tuning.stageFailures.drop(1).collect {
+                Log.w(TAG, "tuning stage unavailable for a stream: replanning without it")
+                recheckLiveOutputs()
+            }
+        }
         audioManager.registerAudioDeviceCallback(
             object : AudioDeviceCallback() {
                 override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>) {
@@ -250,7 +287,10 @@ actual class HiResOutputController @Inject constructor(
         if (attributes.usage != AudioAttributes.USAGE_MEDIA) return shared(MixerDecision.Reason.NOT_MEDIA_USAGE)
         if (device == null || !device.isUsb()) return shared(MixerDecision.Reason.NOT_USB)
         return refusals.screen(
-            MixerApi34.plan(audioManager, device, m, sampleRate, channelCount, session.speed, bitPerfectHeld),
+            MixerApi34.plan(
+                audioManager, device, m, sampleRate, channelCount, session.speed, bitPerfectHeld,
+                tuning.isRetunedFor(sampleRate, channelCount),
+            ),
         )
     }
 
@@ -340,6 +380,12 @@ actual class HiResOutputController @Inject constructor(
         recheckLiveOutputs()
     }
 
+    /** Tuning came on or went off: a bit-perfect stream must step down to matched, or back up. */
+    fun onTuningChanged() {
+        Log.i(TAG, if (tuning.isRetuned()) "tuning on: bit-perfect steps aside" else "tuning off")
+        recheckLiveOutputs()
+    }
+
     /** The player behind [session] started decoding a new source. */
     fun onSourceFormat(session: OutputSession, source: SourceFormat) {
         session.source = source
@@ -394,6 +440,9 @@ actual class HiResOutputController @Inject constructor(
             current.needsRebuildFor(fresh) -> output.requestReplan()
         }
     }
+
+    /** [output] started or stopped being retuned, or moved to another reference (playback thread). */
+    internal fun onTuningApplied(output: StashAudioOutput) = publishIfActive(output)
 
     /** Republishes [output]'s path when it is the audible stream. */
     private fun publishIfActive(output: StashAudioOutput) {
@@ -496,6 +545,7 @@ private object MixerApi34 {
         channelCount: Int,
         speed: Float,
         bitPerfectHeld: Boolean,
+        tuned: Boolean,
     ): OutputPlan {
         val platform: List<AudioMixerAttributes> =
             runCatching { audioManager.getSupportedMixerAttributes(device) }.getOrDefault(emptyList())
@@ -515,7 +565,7 @@ private object MixerApi34 {
                 index = i,
             )
         }
-        return when (val d = MixerSelection.choose(options, mode, sampleRate, channelCount, speed, bitPerfectHeld)) {
+        return when (val d = MixerSelection.choose(options, mode, sampleRate, channelCount, speed, bitPerfectHeld, tuned)) {
             is MixerDecision.Configure -> OutputPlan(d, d.trackFormat, device, platform[d.option.index])
             is MixerDecision.Shared -> OutputPlan(d, SampleFormat.FLOAT, device, null)
         }

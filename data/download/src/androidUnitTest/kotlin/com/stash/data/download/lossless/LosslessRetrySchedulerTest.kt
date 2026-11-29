@@ -2,13 +2,15 @@ package com.stash.data.download.lossless
 
 import android.content.Context
 import androidx.work.BackoffPolicy
+import androidx.work.Constraints
+import androidx.work.Data
 import androidx.work.ExistingWorkPolicy
 import androidx.work.OneTimeWorkRequest
+import androidx.work.WorkInfo
 import androidx.work.WorkManager
-import com.stash.data.download.lossless.qobuz.QobuzSource
 import com.stash.data.download.lossless.quota.LosslessQuota
-import com.stash.data.download.lossless.relay.LosslessRelayClient
 import io.mockk.slot
+import java.util.UUID
 import java.util.concurrent.TimeUnit
 import io.mockk.every
 import io.mockk.mockk
@@ -17,29 +19,24 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
-import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
  * v0.9.17 strict-FLAC: tests the reactive eager-bound scheduler that
- * enqueues [LosslessRetryWorker] on each of the three signals that
- * could plausibly turn a previously-null lossless resolution into a
- * non-null one:
- *
- *  1. The user's captcha cookie value changes (fresh squid attempt
- *     possible).
- *  2. [QobuzSource.lastKnownBadCookie] clears (squid self-recovered).
- *  3. [AggregatorRateLimiter.circuitResetEvents] emits any source id
- *     (kennyy outage cleared, or user manually reset the breaker).
+ * enqueues [LosslessRetryWorker] on each signal that could plausibly turn
+ * a previously-null lossless resolution into a non-null one: a breaker
+ * reset ([AggregatorRateLimiter.circuitResetEvents]), the daily allowance's
+ * reset, a Download quality change and Tidal coming free.
  *
  * The scheduler exposes [LosslessRetryScheduler.scope] and
  * [LosslessRetryScheduler.workManagerProvider] as test seams so the
  * test can pass `runTest`'s `backgroundScope` (for virtual-time control
- * over the cookie debounce window) and a MockK [WorkManager] (instead
+ * over the booked delays) and a MockK [WorkManager] (instead
  * of routing through `WorkManager.getInstance(context)`, which trips
  * `WorkManagerImpl`'s "not initialised" guard in JVM unit tests).
  *
@@ -56,24 +53,14 @@ class LosslessRetrySchedulerTest {
 
     private val context: Context = mockk(relaxed = true)
     private val workManager: WorkManager = mockk(relaxed = true)
-    private val cookieFlow = MutableStateFlow<String?>(null)
     private val downloadModeFlow = MutableStateFlow(com.stash.core.model.DownloadMode.LOSSLESS)
-    private val lastBadCookieFlow = MutableStateFlow<String?>(null)
     private val resetEvents = MutableSharedFlow<String>(extraBufferCapacity = 8)
 
     private val losslessPrefs: LosslessSourcePreferences = mockk {
-        every { captchaCookieValue } returns cookieFlow
         every { downloadMode } returns downloadModeFlow
-    }
-    private val qobuzSource: QobuzSource = mockk {
-        every { lastKnownBadCookie } returns lastBadCookieFlow
     }
     private val rateLimiter: AggregatorRateLimiter = mockk {
         every { circuitResetEvents } returns resetEvents
-    }
-    private val pacedEvents = MutableSharedFlow<Long>(extraBufferCapacity = 8)
-    private val relayClient: LosslessRelayClient = mockk {
-        every { pacedEvents } returns this@LosslessRetrySchedulerTest.pacedEvents
     }
 
     private var now = 1_000_000_000_000L
@@ -87,58 +74,37 @@ class LosslessRetrySchedulerTest {
         val subject = LosslessRetryScheduler(
             context = context,
             losslessPrefs = losslessPrefs,
-            qobuzSource = qobuzSource,
             rateLimiter = rateLimiter,
-            relayClient = relayClient,
             quota = quota,
             tidalAacResolver = tidalAacResolver,
         )
         subject.scope = scope
         subject.workManagerProvider = { workManager }
+        subject.nowMs = { now }
         subject.start()
         return subject
     }
 
-    @Test
-    fun `cookie change enqueues retry worker`() = runTest(UnconfinedTestDispatcher()) {
-        newSubject(backgroundScope)
-        // Unconfined dispatcher subscribes the collectors synchronously
-        // at launchIn, so the StateFlow's initial null is consumed by
-        // drop(1) before this line runs. The cookie-change emission is
-        // the first one drop(1) lets through.
-        cookieFlow.value = "fresh-cookie"
-        // debounce(1_000) on the cookie flow — advance virtual time past it.
-        advanceTimeBy(1_500)
-        advanceUntilIdle()
-
-        verify(exactly = 1) {
-            workManager.enqueueUniqueWork(
-                LosslessRetryWorker.UNIQUE_WORK_NAME,
-                ExistingWorkPolicy.KEEP,
-                any<OneTimeWorkRequest>(),
-            )
-        }
+    /** What WorkManager holds under the Tidal sweep's name when the next booking looks. */
+    private fun tidalSweeps(vararg sweeps: WorkInfo) {
+        every { workManager.getWorkInfosForUniqueWork(LosslessRetryScheduler.TIDAL_WORK_NAME) } returns
+            mockk { every { get() } returns sweeps.toList() }
     }
 
-    @Test
-    fun `lastBadCookie clear enqueues retry worker`() = runTest(UnconfinedTestDispatcher()) {
-        newSubject(backgroundScope)
+    /** A Tidal sweep in [state]; an ENQUEUED one is due [dueInMs] from now. */
+    private fun sweep(state: WorkInfo.State, dueInMs: Long = 0L) = WorkInfo(
+        UUID.randomUUID(), state, emptySet(), Data.EMPTY, Data.EMPTY, 0, 0, Constraints.NONE, 0L, null,
+        if (state == WorkInfo.State.ENQUEUED) now + dueInMs else Long.MAX_VALUE,
+    )
 
-        // Transition: null -> "stale". drop(1) discarded the StateFlow's
-        // initial null at launchIn time (unconfined collectors subscribe
-        // synchronously); the first transition is what we observe — covers
-        // both the "cookie went bad" and "cookie cleared" semantics, since
-        // the scheduler treats any change as a retry candidate.
-        lastBadCookieFlow.value = "stale-cookie"
-        advanceUntilIdle()
-
-        verify(exactly = 1) {
-            workManager.enqueueUniqueWork(
-                LosslessRetryWorker.UNIQUE_WORK_NAME,
-                ExistingWorkPolicy.KEEP,
-                any<OneTimeWorkRequest>(),
-            )
-        }
+    /** Every Tidal sweep booking: the policy it went in with, and the request. */
+    private fun tidalBookings(): Pair<MutableList<ExistingWorkPolicy>, MutableList<OneTimeWorkRequest>> {
+        val policies = mutableListOf<ExistingWorkPolicy>()
+        val requests = mutableListOf<OneTimeWorkRequest>()
+        every {
+            workManager.enqueueUniqueWork(LosslessRetryScheduler.TIDAL_WORK_NAME, capture(policies), capture(requests))
+        } returns mockk(relaxed = true)
+        return policies to requests
     }
 
     @Test
@@ -162,19 +128,62 @@ class LosslessRetrySchedulerTest {
     }
 
     @Test
-    fun `Tidal busy for a waiting download books one sweep for when it should be free`() = runTest(UnconfinedTestDispatcher()) {
+    fun `Tidal busy for a waiting download books a Tidal-only sweep for when it should be free`() = runTest(UnconfinedTestDispatcher()) {
         newSubject(backgroundScope)
+        tidalSweeps()
+        val (policies, requests) = tidalBookings()
 
-        tidalRetries.emit(System.currentTimeMillis() + 60_000)
+        tidalRetries.emit(now + 60_000)
         advanceUntilIdle()
 
-        verify(exactly = 1) {
-            workManager.enqueueUniqueWork(
-                LosslessRetryScheduler.TIDAL_WORK_NAME,
-                ExistingWorkPolicy.KEEP,
-                any<OneTimeWorkRequest>(),
-            )
-        }
+        assertEquals(listOf(ExistingWorkPolicy.APPEND_OR_REPLACE), policies)
+        val request = requests.single()
+        assertEquals(60_000L, request.workSpec.initialDelay)
+        assertTrue(request.workSpec.input.getBoolean(LosslessRetryWorker.KEY_TIDAL_BUSY_ONLY, false))
+        assertFalse(request.workSpec.input.getBoolean(LosslessRetryWorker.KEY_AT_RESET, false))
+        verify(exactly = 0) { workManager.enqueueUniqueWork(LosslessRetryWorker.UNIQUE_WORK_NAME, any(), any<OneTimeWorkRequest>()) }
+    }
+
+    /** The owner's "they aren't restarting": KEEP counted the running sweep as existing work and dropped the booking. */
+    @Test
+    fun `a busy answer while the Tidal sweep runs, or is about to, books another after it`() = runTest(UnconfinedTestDispatcher()) {
+        newSubject(backgroundScope)
+        val (policies, _) = tidalBookings()
+
+        tidalSweeps(sweep(WorkInfo.State.RUNNING))
+        tidalRetries.emit(now + 30_000)
+        advanceUntilIdle()
+
+        // Due within the margin: it may read the waiting rows before this song is written back.
+        tidalSweeps(sweep(WorkInfo.State.ENQUEUED, dueInMs = LosslessRetryScheduler.TIDAL_KEEP_MARGIN_MS - 1_000))
+        tidalRetries.emit(now + 30_000)
+        advanceUntilIdle()
+
+        // State unreadable: booking behind whatever is there costs at most one extra sweep.
+        every { workManager.getWorkInfosForUniqueWork(LosslessRetryScheduler.TIDAL_WORK_NAME) } returns
+            mockk { every { get() } throws java.util.concurrent.ExecutionException(IllegalStateException("db")) }
+        tidalRetries.emit(now + 30_000)
+        advanceUntilIdle()
+
+        assertEquals(List(3) { ExistingWorkPolicy.APPEND_OR_REPLACE }, policies)
+    }
+
+    @Test
+    fun `a Tidal sweep still ahead is kept, so busy answers never chain more than one behind another`() = runTest(UnconfinedTestDispatcher()) {
+        newSubject(backgroundScope)
+        val (policies, _) = tidalBookings()
+
+        // Booked and not due for a while: it re-queues every song that waits before it starts.
+        tidalSweeps(sweep(WorkInfo.State.ENQUEUED, dueInMs = 25_000))
+        tidalRetries.emit(now + 30_000)
+        advanceUntilIdle()
+
+        // One already waits behind a running sweep: it runs its own delay after that one.
+        tidalSweeps(sweep(WorkInfo.State.RUNNING), sweep(WorkInfo.State.BLOCKED))
+        tidalRetries.emit(now + 30_000)
+        advanceUntilIdle()
+
+        assertEquals(List(2) { ExistingWorkPolicy.KEEP }, policies)
     }
 
     @Test
@@ -186,7 +195,7 @@ class LosslessRetrySchedulerTest {
         // otherwise tryEmit-style fire-and-forget semantics drop it.
         // Unconfined dispatcher guarantees that subscription has happened
         // by the time newSubject() returns.
-        resetEvents.emit("kennyy_qobuz")
+        resetEvents.emit("qbdlx_qobuz")
         advanceUntilIdle()
 
         verify(exactly = 1) {
@@ -245,19 +254,5 @@ class LosslessRetrySchedulerTest {
 
         assertEquals(first + 1, requests.size)
         assertEquals(TimeUnit.SECONDS.toMillis(3600 + LosslessRetryScheduler.RESET_SLACK_SEC), requests.last().workSpec.initialDelay)
-    }
-
-    @Test
-    fun `a paced download enqueues the sweep delayed by the relay's wait`() = runTest(UnconfinedTestDispatcher()) {
-        newSubject(backgroundScope)
-        val request = slot<OneTimeWorkRequest>()
-        every {
-            workManager.enqueueUniqueWork(LosslessRetryWorker.UNIQUE_WORK_NAME, ExistingWorkPolicy.KEEP, capture(request))
-        } returns mockk(relaxed = true)
-
-        pacedEvents.emit(7980)
-        advanceUntilIdle()
-
-        org.junit.Assert.assertEquals(TimeUnit.SECONDS.toMillis(7980), request.captured.workSpec.initialDelay)
     }
 }

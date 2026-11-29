@@ -15,11 +15,11 @@ import com.stash.data.download.lossless.LosslessSourcePreferences
 import com.stash.data.download.lossless.LosslessSourceRegistry
 import com.stash.data.download.lossless.TrackQuery
 import com.stash.data.download.lossless.forLibrarySource
-import com.stash.data.download.lossless.bitchord.BitchordClient
-import com.stash.data.download.lossless.bitchord.TidalLookup
 import com.stash.data.download.lossless.qbdlx.QbdlxQobuzSource
 import com.stash.data.download.lossless.tidal.TidalAac
 import com.stash.data.download.lossless.tidal.TidalAacResolver
+import com.stash.data.download.lossless.tidal.TidalClient
+import com.stash.data.download.lossless.tidal.TidalLookup
 import com.stash.data.download.preview.AudioUrlTailProbe
 import com.stash.data.download.ytdlp.YtDlpRunner
 import com.stash.data.ytmusic.InnerTubeClient
@@ -56,7 +56,7 @@ class DesktopStreamResolver @Inject constructor(
     private val tailProbe: AudioUrlTailProbe,
     private val ytDlpRunner: YtDlpRunner,
     private val qbdlxQobuzSource: QbdlxQobuzSource,
-    private val bitchordClient: BitchordClient,
+    private val tidalClient: TidalClient,
     private val losslessSourceRegistry: LosslessSourceRegistry,
     private val losslessPrefs: LosslessSourcePreferences,
     private val qualityPreference: QualityPreference,
@@ -393,7 +393,7 @@ class DesktopStreamResolver @Inject constructor(
                 null // cacheOnly lookups never return a stream; the real play fetches it
             } else {
                 runCatching {
-                    bitchordClient.resolve(trackQuery, allowAac = false)
+                    tidalClient.resolve(trackQuery, allowAac = false)
                 }.getOrNull()
             }
 
@@ -496,7 +496,7 @@ class DesktopStreamResolver @Inject constructor(
      */
     private suspend fun tidalNeedsRelay(query: TrackQuery, allowAac: Boolean): Boolean {
         val cached = runCatching {
-            bitchordClient.lookup(query, allowAac = allowAac, cacheOnly = true)
+            tidalClient.lookup(query, allowAac = allowAac, cacheOnly = true)
         }.getOrNull() ?: return false
         return cached == TidalLookup.NeedsRelay || cached is TidalLookup.Busy
     }

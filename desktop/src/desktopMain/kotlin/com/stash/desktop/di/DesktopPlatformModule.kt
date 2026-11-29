@@ -57,6 +57,10 @@ abstract class DesktopPlatformModule {
     @Singleton
     abstract fun bindTokenManager(impl: TokenManagerImpl): TokenManager
 
+    @Binds
+    @Singleton
+    abstract fun bindSpotifyAccounts(impl: TokenManagerImpl): com.stash.core.auth.spotify.SpotifyAccounts
+
     companion object {
         @Provides
         @Singleton

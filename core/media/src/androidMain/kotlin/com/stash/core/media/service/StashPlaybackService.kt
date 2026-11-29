@@ -56,6 +56,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.flatMapLatest
@@ -88,8 +89,11 @@ class StashPlaybackService : MediaLibraryService() {
     @Inject lateinit var eqController: EqController
     @Inject lateinit var loudnessController: LoudnessController
     @Inject lateinit var hiResOutputController: com.stash.core.media.output.HiResOutputController
+    @Inject lateinit var tuningController: com.stash.core.media.tuning.TuningController
     @Inject lateinit var trackDao: TrackDao
+    @Inject lateinit var songTunings: com.stash.core.data.audio.SongTunings
     @Inject lateinit var streamingPreference: com.stash.core.data.prefs.StreamingPreference
+    @Inject lateinit var connectivity: com.stash.core.media.streaming.ConnectivityMonitor
 
     /**
      * Download mode just switched on (review on #731): a stream already open keeps reading on the connection it has, and
@@ -133,6 +137,8 @@ class StashPlaybackService : MediaLibraryService() {
     @Inject lateinit var likeCoordinator: LikeCoordinator
     @Inject lateinit var likeTargetResolver: LikeTargetResolver
     @Inject lateinit var prefetchOrchestrator: PrefetchOrchestrator
+    /** Where the playing song is, published at each player event for the next song's look-ahead ([publishPlayingSong]). */
+    @Inject lateinit var playingSongClock: com.stash.core.media.streaming.PlayingSongClock
     @Inject lateinit var sleepTimerController: SleepTimerController
     @Inject lateinit var streamingMediaSourceFactory: StreamingMediaSourceFactory
     @Inject lateinit var playbackResumer: PlaybackResumer
@@ -151,6 +157,11 @@ class StashPlaybackService : MediaLibraryService() {
      * [androidx.media3.datasource.okhttp.OkHttpDataSource].
      */
     @Inject lateinit var okHttpClient: okhttp3.OkHttpClient
+    /** The add-on client: its media client plays `addon:` streams under the base rules (add-ons plan phase 4 §2.6). */
+    @Inject lateinit var addonClient: com.stash.core.addons.HttpAddonClient
+    @Inject lateinit var addonStreamRungs: com.stash.core.media.streaming.AddonStreamRungs
+    /** Judges each add-on stream before a sound of it plays; its refusals drop the crossfade spare that holds one. */
+    @Inject lateinit var addonStreamCheck: com.stash.core.media.streaming.AddonStreamCheck
     @Inject lateinit var cloudLinkResolver: com.stash.data.cloud.playback.CloudLinkResolver
     @Inject lateinit var cloudCopyFinder: com.stash.core.media.streaming.CloudCopyFinder
     @Inject @field:com.stash.core.media.streaming.StreamCache
@@ -165,6 +176,10 @@ class StashPlaybackService : MediaLibraryService() {
     @Inject lateinit var autoplayRadioPreference: com.stash.core.data.prefs.AutoplayRadioPreference
     @Inject lateinit var sharePreference: com.stash.core.data.share.SharePreference
     @Inject lateinit var playbackStateStore: com.stash.core.media.PlaybackStateStore
+    // Sessions (a station's public room): the Community key in each hello, a station's newer room, the listening time.
+    @Inject lateinit var communityKeyStore: com.stash.core.data.community.CommunityKeyStore
+    @Inject lateinit var stationsRepository: com.stash.core.data.community.StationsRepository
+    @Inject lateinit var stationHeard: com.stash.core.data.community.StationHeard
 
     /** Google Cast (spec 2026-10-06). */
     @Inject lateinit var castDevices: com.stash.core.media.cast.CastDevices
@@ -315,6 +330,19 @@ class StashPlaybackService : MediaLibraryService() {
          * has dropped from FLAC to YouTube-extracted audio.
          */
         const val EXTRA_STREAM_ORIGIN = "stash_stream_origin"
+        /**
+         * True when the item's URL is a DASH manifest, not a file. Tidal's manifests are known by
+         * their `.mpd` path; an add-on's can sit at any path (`/dash?id=1`), so its item says so
+         * (review-882 N4).
+         */
+        const val EXTRA_STREAM_DASH = "stash_stream_dash"
+
+        /**
+         * The song's length as the stream's source knew it ([com.stash.core.media.streaming.StreamUrl.songMs]),
+         * for the add-on stream check's length rule when [EXTRA_TRACK_DURATION_MS] is absent. A stream
+         * stamp: it goes with the stream it describes, and it is never the song's length elsewhere.
+         */
+        const val EXTRA_STREAM_SONG_MS = "stash_stream_song_ms"
 
         private const val ROOT_ID = "ROOT"
         private const val PLAYLISTS_ID = "PLAYLISTS"
@@ -377,6 +405,20 @@ class StashPlaybackService : MediaLibraryService() {
          * measured cost of that was ~10 mA around the clock.
          */
         internal const val IDLE_STOP_TIMEOUT_MS = 5 * 60_000L
+
+        /** The session of the computer this phone is the remote for (beside the phone's own). */
+        private const val COMPUTER_SESSION_ID = "stash-computer"
+
+        /** The media keys that go to the computer this phone is the remote for. */
+        internal fun computerButton(keyCode: Int): Boolean = keyCode in setOf(
+            android.view.KeyEvent.KEYCODE_MEDIA_PLAY,
+            android.view.KeyEvent.KEYCODE_MEDIA_PAUSE,
+            android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
+            android.view.KeyEvent.KEYCODE_HEADSETHOOK,
+            android.view.KeyEvent.KEYCODE_MEDIA_STOP,
+            android.view.KeyEvent.KEYCODE_MEDIA_NEXT,
+            android.view.KeyEvent.KEYCODE_MEDIA_PREVIOUS,
+        )
 
         /**
          * Idle stop while casting. Stopping the service ends the cast session
@@ -478,6 +520,18 @@ class StashPlaybackService : MediaLibraryService() {
     private var castWifiLock: android.net.wifi.WifiManager.WifiLock? = null
     private val isCasting: Boolean get() = castPlayer?.isAttached == true
 
+    /**
+     * This phone as the remote for Stash on a computer: while one is attached, a session of its own ([computerSession], with
+     * [com.stash.core.media.computer.ComputerSessionPlayer]) puts what the computer plays in the notification, the lock screen,
+     * headphone buttons and the volume keys, in the phone's notification's place. The phone's session is left as it is: the
+     * app's player follows that one and must keep seeing the phone's own player.
+     */
+    @Inject lateinit var computerRemote: com.stash.core.media.computer.ComputerRemote
+    private var computerSession: MediaSession? = null
+    private var computerPlayer: com.stash.core.media.computer.ComputerSessionPlayer? = null
+    /** The attached computer's name while its session shows ("On Stash on DESKTOP" in the notification). */
+    @Volatile private var computerName: String? = null
+
     /** What the cast wrapper plays through: a Chromecast, or a linked browser (Remote v2). Null while it plays here. */
     private enum class CastKind { SPEAKER, BROWSER }
     private var castKind: CastKind? = null
@@ -538,6 +592,12 @@ class StashPlaybackService : MediaLibraryService() {
      */
     @OptIn(UnstableApi::class)
     private val playerListener = object : Player.Listener {
+        // After every batch of events (a transition, a seek, play/pause, a speed or length change):
+        // where the song is, for the next song's look-ahead.
+        override fun onEvents(player: Player, events: Player.Events) {
+            publishPlayingSong(player)
+        }
+
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
             // A user skip (SEEK) or queue change (PLAYLIST_CHANGED) aborts a
             // pending/in-flight crossfade and hard-cuts. The engine's own
@@ -675,6 +735,8 @@ class StashPlaybackService : MediaLibraryService() {
                 // "On Chrome on Windows · <artist>" while a browser plays the queue (Remote v2 §6), as Listen Together's line.
                 val browser = browserOutputs.session.value?.takeIf { onBrowser }
                     ?.let { getString(R.string.cast_on_browser_line, it.name) }
+                    // The same line while the notification shows a computer this phone is the remote for.
+                    ?: computerName?.let { getString(R.string.cast_on_browser_line, it) }
                 if (!listenTogetherController.active.value && browser == null) return base
                 val together = if (listenTogetherController.active.value) togetherLine(listenTogetherController.state.value) else null
                 return listOfNotNull(together, browser, base).joinToString(" · ")
@@ -756,15 +818,32 @@ class StashPlaybackService : MediaLibraryService() {
                 (scheme == "http" || scheme == "https") &&
                     origin == com.stash.core.media.streaming.JioSaavnStreamResolver.ORIGIN
             },
+            // An add-on's stream plays on the add-on media client: no fetch from the user's own
+            // network, whatever the add-on answered (add-ons plan phase 4 §2.6).
+            addonDataSourceFactory = com.stash.core.media.streaming.AddonPlayback.dataSourceFactory(addonClient),
+            isAddonOrigin = { item ->
+                val scheme = item.localConfiguration?.uri?.scheme?.lowercase()
+                val origin = item.mediaMetadata.extras?.getString(EXTRA_STREAM_ORIGIN)
+                (scheme == "http" || scheme == "https") &&
+                    com.stash.core.media.streaming.AddonPlayback.isAddonOrigin(origin)
+            },
+            isDashStream = { item -> item.mediaMetadata.extras?.getBoolean(EXTRA_STREAM_DASH) == true },
+            // Every add-on stream is judged by what its bytes are before a sound of it plays: the
+            // master's song, the next one read ahead into it, and the crossfade spare's.
+            addonCheck = addonStreamCheck,
+            // The next song's look-ahead waits out a busy Tidal once, while this song plays, and asks again.
+            busyLookAhead = com.stash.core.media.streaming.BusyLookAhead(playingSongClock),
             httpClient = okHttpClient,
             // Full-timeline queue: stash-resolve:// placeholders resolve
             // just-in-time inside LazyResolvingDataSource at open().
             resolver = streamResolver,
             urlCache = streamUrlCache,
             trackDao = trackDao,
-            // Tidal may answer with a DASH MPD, so with a server set placeholders
-            // resolve before their media source is chosen.
-            resolveBeforeSourcePick = tidalStreamResolver::enabledHint,
+            // Tidal may answer with a DASH MPD, and so may an add-on: with a Tidal server set, or
+            // such an add-on on, placeholders resolve before their media source is chosen.
+            resolveBeforeSourcePick = {
+                com.stash.core.media.streaming.AddonPlayback.resolveBeforeSourcePick(tidalStreamResolver.enabledHint(), addonStreamRungs)
+            },
             // Download mode plays only files on the phone, whatever queued a stream.
             streamAllowed = ::streamAllowedNow,
             // The user's own cloud files: pre-authenticated links (Dropbox, OneDrive), or Google
@@ -891,11 +970,31 @@ class StashPlaybackService : MediaLibraryService() {
             }
         }
 
+        // A stream the spare was primed on was refused (AddonStreamCheck): the spare is let go, and
+        // primed again on the next song as its slot then stands (the player resolves it again).
+        serviceScope.launch {
+            addonStreamCheck.refusals.collect { refused ->
+                if (crossfadeEngine?.dropSpareFor(refused.mediaId) == true) {
+                    android.util.Log.i("Crossfade", "spare let go: its add-on stream was refused")
+                    crossfadePreparedId = null
+                }
+            }
+        }
+
         // Cache crossfade prefs for the poll's prepare/fire decisions.
         serviceScope.launch { crossfadePreference.enabled.collect { onCrossfadePreference(it) } }
         serviceScope.launch { crossfadePreference.durationMs.collect { crossfadeDurationMs = it } }
         serviceScope.launch {
             hiResOutputController.bitPerfectEngaged.collect { setCrossfadeHeldForBitPerfect(it) }
+        }
+        // Tuning on or off: rebuild the idle players' outputs now, while silent, not on resume
+        // or at the start of the next crossfade (see CrossfadeEngine.rebuildIdleOutputs).
+        serviceScope.launch {
+            tuningController.effectiveHz
+                .map { com.stash.core.model.TuningMath.isRetuned(it) }
+                .distinctUntilChanged()
+                .drop(1)
+                .collect { crossfadeEngine?.rebuildIdleOutputs() }
         }
 
         // The service is up — tell the repository so it (re)connects its
@@ -926,6 +1025,13 @@ class StashPlaybackService : MediaLibraryService() {
         // placeholder notification's channel/build pattern below.
         serviceScope.launch { observeSleepTimerState() }
 
+        // The computer this phone is the remote for, in the notification (logged at the wiring site).
+        android.util.Log.i("StashPlayback", "computer remote: following")
+        serviceScope.launch {
+            kotlinx.coroutines.flow.combine(computerRemote.attached, computerRemote.view) { live, view -> live to view }
+                .collect { (live, view) -> showComputer(live, view) }
+        }
+
         // Listen Together (spec 2026-09-24 §5). Logged at the wiring site: green unit tests say nothing about this line.
         // serviceScope is Dispatchers.Main.immediate, so the session (and enterSession/exitSession/configure) runs on main.
         listenTogetherSession = com.stash.core.media.listen.ListenTogetherSession(
@@ -935,16 +1041,27 @@ class StashPlaybackService : MediaLibraryService() {
             catalog = listenTogetherCatalog,
             api = roomApiClient,
             connector = roomConnector,
-            autoplayRadio = { autoplayRadioPreference.enabled.first() },
+            // Radio streams, so an Offline host's station would only be a run of songs it can't play; the same on mobile data
+            // with Stream on cellular off.
+            autoplayRadio = {
+                autoplayRadioPreference.enabled.first() && streamAllowedNow() &&
+                    !(connectivity.isCellular() && !streamingPreference.streamOnCellular.first())
+            },
             displayName = { sharePreference.displayName() },
             clock = { android.os.SystemClock.elapsedRealtime() },
+            guestsAddPreference = { sharePreference.guestsAddNow() },
+            autoAcceptPreference = { sharePreference.autoAcceptNow() },
+            communityKey = { communityKeyStore.key() },
+            stationRoom = { stationId -> stationsRepository.liveRoom(stationId) },
+            stationListened = { stationId, ms -> stationHeard.listened(stationId, ms) },
         ).also { it.start() }
         listenTogetherController.serviceAttached = true
-        android.util.Log.i("StashPlayback", "listen-together engine attached")
-        // The layout only differs by role, so rebuild it on a role change, not on every member or reaction update.
+        android.util.Log.i("StashPlayback", "listen-together engine attached (with Sessions: key, station room, listening time)")
+        // The layout only differs by role (and a session's host ends rather than leaves), so rebuild it on a change of
+        // those, not on every member or reaction update.
         serviceScope.launch {
             listenTogetherController.state
-                .map { (it as? com.stash.core.media.listen.ListenTogetherState.InRoom)?.isHost }
+                .map { (it as? com.stash.core.media.listen.ListenTogetherState.InRoom)?.let { r -> r.isHost to (r.session != null) } }
                 .distinctUntilChanged()
                 .collect { updateCustomLayout() }
         }
@@ -1182,6 +1299,51 @@ class StashPlaybackService : MediaLibraryService() {
         triggerNotificationUpdate()
         // Last: what waits for the phone to hold the queue again (the queue's "Play on this phone") may go on at once.
         browserOutputs.noteServed(false)
+    }
+
+    /**
+     * The attached computer ([live], shown as [view]) in the notification: its session opens while one is attached and this
+     * phone neither casts nor is in Listen Together (those own the notification), and closes when it goes.
+     */
+    @OptIn(UnstableApi::class)
+    private fun showComputer(live: com.stash.core.data.weblink.remote.ComputerLive?, view: com.stash.core.model.PlayerState?) {
+        val wanted = live != null && view != null && !destroying && !isCasting && !listenTogetherController.active.value
+        if (!wanted) {
+            closeComputerSession()
+            return
+        }
+        computerName = live!!.name
+        val player = computerPlayer ?: com.stash.core.media.computer.ComputerSessionPlayer(computerRemote).also { computerPlayer = it }
+        player.show(view, live.state.volume)
+        if (computerSession != null) return
+        val builder = MediaSession.Builder(this, player).setId(COMPUTER_SESSION_ID)
+        openPlayerIntent(this)?.let { openPlayer ->
+            builder.setSessionActivity(
+                android.app.PendingIntent.getActivity(
+                    this, 0, openPlayer,
+                    android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE,
+                ),
+            )
+        }
+        val session = builder.build()
+        computerSession = session
+        addSession(session)
+        android.util.Log.i("StashPlayback", "computer remote: in the notification")
+        triggerNotificationUpdate()
+    }
+
+    /** The computer's session goes; the phone's notification is back (if it has one). Idempotent. */
+    @OptIn(UnstableApi::class)
+    private fun closeComputerSession() {
+        val session = computerSession ?: return
+        computerSession = null
+        computerName = null
+        removeSession(session)
+        session.release()
+        computerPlayer?.release()
+        computerPlayer = null
+        android.util.Log.i("StashPlayback", "computer remote: out of the notification")
+        if (!destroying) triggerNotificationUpdate()
     }
 
     /** What the speaker loads for [item]: a LAN URL from [castServer], plus the metadata it shows. */
@@ -1428,6 +1590,11 @@ class StashPlaybackService : MediaLibraryService() {
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setPriority(androidx.core.app.NotificationCompat.PRIORITY_LOW)
+            .setContentIntent(
+                com.stash.core.common.notification.openStashPendingIntent(
+                    this, com.stash.core.common.notification.OpenStashRequest.SLEEP_TIMER,
+                ),
+            )
             .build()
         nm.notify(SLEEP_TIMER_NOTIFICATION_ID, notification)
     }
@@ -1495,7 +1662,7 @@ class StashPlaybackService : MediaLibraryService() {
             )
             .build()
         val renderersFactory = StashRenderersFactory(
-            this, eqController, loudnessController, hiResOutputController, mainPlayback = true,
+            this, eqController, loudnessController, hiResOutputController, tuningController, mainPlayback = true,
         )
         val player = ExoPlayer.Builder(this)
             .setRenderersFactory(renderersFactory)
@@ -1509,12 +1676,16 @@ class StashPlaybackService : MediaLibraryService() {
         // depth, rate). Per player: the crossfade spare reports its next song
         // early, and only becomes "the source" once its output is audible.
         val session = renderersFactory.outputSession
+        renderersFactory.onSongReading = { reading -> onSongReading(session, reading) }
         // Each player normalizes its OWN song: the crossfade spare primes the
         // next song (a transition on the spare), so it fades in at that song's
         // level while the master keeps the outgoing song's.
         player.addListener(object : Player.Listener {
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 updateSessionLoudness(session, mediaItem)
+                renderersFactory.songMonitor?.restart()
+                followSessionTuning(session, mediaItem)
+                renderersFactory.tuningMonitor?.restart()
             }
         })
         player.addAnalyticsListener(object : AnalyticsListener {
@@ -1672,7 +1843,7 @@ class StashPlaybackService : MediaLibraryService() {
         // are in the back stretch of the current one, so a COLD stream has tens
         // of seconds to buffer (not just the few seconds before the seam). This
         // is what makes streaming crossfade reliable.
-        if (remaining <= PREPARE_AT_MS && !engine.isPreparedFor(nextId)) {
+        if (remaining <= PREPARE_AT_MS && !engine.isPreparedFor(nextItem)) {
             engine.prepareNext(nextItem)
             crossfadePreparedId = nextId
         }
@@ -1680,7 +1851,7 @@ class StashPlaybackService : MediaLibraryService() {
         // Phase 2 — fire only when the spare has buffered at least the fade
         // length ahead, so it can't stall mid-fade (a barely-READY spare
         // glitches on cold streams). Buffer is song time: the fade plays fade × speed of it.
-        if (remaining <= fade && engine.isPreparedFor(nextId) &&
+        if (remaining <= fade && engine.isPreparedFor(nextItem) &&
             engine.spareBufferedMs() >= wallToMediaMs(fade, speed)
         ) {
             val fadeMs = minOf(fade, remaining - HANDOFF_MARGIN_MS)
@@ -1707,6 +1878,7 @@ class StashPlaybackService : MediaLibraryService() {
         // The listener moved without an event: tell the gate the new master's state, or a playing
         // new master looks paused to it and the next unplug would not arm the resume.
         headphoneResumeGate.onPlayerSwapped(newMaster.playWhenReady)
+        publishPlayingSong(newMaster)
         crossfadePreparedId = null
         onTrackTransitionForLoudness(newMaster.currentMediaItem)
         updateDiscordPresence(newMaster.currentMediaItem, newMaster.isPlaying)
@@ -1753,6 +1925,8 @@ class StashPlaybackService : MediaLibraryService() {
     private fun performIdleStop() {
         // A paused listener, or a host in a long pause, must not drop out of the session (spec §5).
         if (listenTogetherController.active.value) return
+        // The remote for a computer: its notification stays while the computer is there (gone after a minute unheard).
+        if (computerSession != null) return
         val master = activePlayer
         if (master != null && !isPlayerIdle(master.playWhenReady, master.playbackState)) {
             // Belt and braces: the ticker's view lagged reality somehow.
@@ -1778,19 +1952,28 @@ class StashPlaybackService : MediaLibraryService() {
         stopSelf()
     }
 
+    /** [isResolvedForCrossfade], with the stream check's set-aside add-ons. */
+    private fun isNextResolved(item: MediaItem): Boolean =
+        isResolvedForCrossfade(item) { origin -> addonStreamCheck.isSetAside(origin) }
+
     /**
-     * Whether [item] is playable right now (so a fade into it won't error).
-     * Local/downloaded items (file/content URIs) always are. A streaming item
-     * is only playable once a resolver has produced its URL, which stamps
-     * [EXTRA_STREAM_ORIGIN] — placeholder queue-fill http(s) URLs lack it.
+     * Tells [playingSongClock] where [player]'s song is (its track id, position, length, speed, and
+     * how much sooner the crossfade starts the next one). A placeholder resolved while this song
+     * plays is the next song's look-ahead, with the rest of this song to wait in when Tidal is busy
+     * ([com.stash.core.media.streaming.BusyLookAhead]). Application thread.
      */
-    private fun isNextResolved(item: MediaItem): Boolean {
-        val scheme = item.localConfiguration?.uri?.scheme?.lowercase() ?: return false
-        return if (scheme == "http" || scheme == "https") {
-            item.mediaMetadata.extras?.getString(EXTRA_STREAM_ORIGIN) != null
-        } else {
-            true
-        }
+    private fun publishPlayingSong(player: Player) {
+        val item = player.currentMediaItem
+        val trackId = item?.mediaMetadata?.extras?.getLong(EXTRA_TRACK_ID, 0L)?.takeIf { it != 0L }
+            ?: item?.mediaId?.toLongOrNull()
+        playingSongClock.publish(
+            trackId = trackId,
+            positionMs = player.currentPosition,
+            durationMs = player.duration,
+            playing = player.isPlaying,
+            speed = player.playbackParameters.speed,
+            joinLeadMs = if (crossfadeEnabled) crossfadeDurationMs else 0L,
+        )
     }
 
     /**
@@ -1934,6 +2117,95 @@ class StashPlaybackService : MediaLibraryService() {
         }
     }
 
+    /** Each player's watch on its current song's tuning (see [followSessionTuning]). Main thread only. */
+    private val tuningWatches = HashMap<com.stash.core.media.output.OutputSession, kotlinx.coroutines.Job>()
+
+    /** One play of a song on one player, for true tuning. Its fields are the main thread's. */
+    private class TuningPlay(val trackId: Long?) {
+        val live = com.stash.core.media.tuning.LiveTuning()
+
+        /** The song had no stored reading when it started: it is measured as it plays. */
+        var measuredLive = false
+
+        /** This play kept its own reading on the song: the row coming back isn't news. */
+        var storedOwn = false
+        var first = true
+    }
+
+    private val tuningPlays = java.util.concurrent.ConcurrentHashMap<com.stash.core.media.output.OutputSession, TuningPlay>()
+
+    /**
+     * Keeps [session]'s tuning offset at its current song's stored reading. A song with none starts as a
+     * standard recording (0) and is measured as it plays ([onSongReading]). The row is followed, so a whole-file
+     * reading that lands while the song plays (the background pass, or "Measure again") takes over at once.
+     */
+    private fun followSessionTuning(
+        session: com.stash.core.media.output.OutputSession,
+        mediaItem: MediaItem?,
+    ) {
+        tuningWatches.remove(session)?.cancel()
+        session.tuningCents = 0f
+        session.tuningLive = false
+        if (mediaItem == null) {
+            tuningPlays.remove(session)
+            return
+        }
+        val trackId = mediaItem.mediaId.toLongOrNull()
+        val play = TuningPlay(trackId)
+        tuningPlays[session] = play
+        if (trackId == null) {
+            // Not a library song: nothing stored to read, nowhere to keep a reading. Measured for this play.
+            play.measuredLive = true
+            session.tuningLive = true
+            return
+        }
+        tuningWatches[session] = serviceScope.launch {
+            songTunings.observe(trackId).collect { tuning ->
+                val notMeasured = tuning is com.stash.core.model.tuning.SongTuning.NotMeasured
+                if (play.first) {
+                    play.first = false
+                    if (notMeasured) {
+                        play.measuredLive = true
+                        session.tuningLive = true
+                    } else {
+                        session.tuningCents = tuning.appliedCents
+                    }
+                } else if (!notMeasured && !(play.measuredLive && play.storedOwn)) {
+                    // A whole-file reading arrived: it is better than what the first seconds said.
+                    play.measuredLive = false
+                    session.tuningLive = false
+                    session.tuningCents = tuning.appliedCents
+                }
+            }
+        }
+    }
+
+    /**
+     * A reading of [session]'s song so far, measured as it plays (a background thread calls this).
+     * [com.stash.core.media.tuning.LiveTuning] decides whether to shift by it and whether to keep it. A song with
+     * a file on this phone isn't kept from here: the background pass measures all of it.
+     */
+    private fun onSongReading(
+        session: com.stash.core.media.output.OutputSession,
+        reading: com.stash.core.media.tuning.TuningMonitor.Reading,
+    ) {
+        val play = tuningPlays[session] ?: return
+        serviceScope.launch {
+            if (tuningPlays[session] !== play || !play.measuredLive) return@launch
+            val decision = play.live.on(reading)
+            decision.applyCents?.let {
+                session.tuningCents = it
+                android.util.Log.i("TuningMonitor", "song reads %+.2f c of 440 after %.0f s as it plays: shifting by that".format(java.util.Locale.US, it, reading.seconds))
+            }
+            val store = decision.store ?: return@launch
+            val trackId = play.trackId ?: return@launch
+            val row = trackDao.getById(trackId) ?: return@launch
+            if (row.filePath?.let { java.io.File(it).exists() } == true) return@launch
+            play.storedOwn = true
+            trackDao.updateTuning(trackId, store.cents, store.confidence, System.currentTimeMillis())
+        }
+    }
+
     private var lastTrackId: Long? = null
     private var lastIsLiked: Boolean = false
     @Volatile private var sleepTimerActive: Boolean = false
@@ -2016,7 +2288,8 @@ class StashPlaybackService : MediaLibraryService() {
                 buttons.add(buildLeaveSessionButton())
             together is com.stash.core.media.listen.ListenTogetherState.InRoom -> {
                 if (likeable) buttons.add(buildLikeButton(isLiked))
-                buttons.add(buildLeaveSessionButton())
+                // A station's session is never handed on: its host's Leave ends it, so the button says so.
+                buttons.add(buildLeaveSessionButton(ends = together.session != null))
             }
             else -> {
                 if (likeable) buttons.add(buildLikeButton(isLiked))
@@ -2028,8 +2301,8 @@ class StashPlaybackService : MediaLibraryService() {
     }
 
     @OptIn(UnstableApi::class)
-    private fun buildLeaveSessionButton(): CommandButton = CommandButton.Builder()
-        .setDisplayName("Leave session")
+    private fun buildLeaveSessionButton(ends: Boolean = false): CommandButton = CommandButton.Builder()
+        .setDisplayName(if (ends) "End session" else "Leave session")
         .setIconResId(R.drawable.ic_listen_leave)
         .setSessionCommand(SessionCommand(COMMAND_LEAVE_SESSION, android.os.Bundle.EMPTY))
         .build()
@@ -2120,6 +2393,9 @@ class StashPlaybackService : MediaLibraryService() {
      */
     @OptIn(UnstableApi::class)
     override fun onUpdateNotification(session: MediaSession, startInForegroundRequired: Boolean) {
+        // While the computer's session shows, it has the notification: the phone's (paused) one would only fight it for the slot.
+        val computer = computerSession
+        if (computer != null && session !== computer) return
         val inSession = ::listenTogetherController.isInitialized && listenTogetherController.active.value
         super.onUpdateNotification(session, startInForegroundRequired || inSession || isCasting)
     }
@@ -2177,11 +2453,13 @@ class StashPlaybackService : MediaLibraryService() {
         }
         castServer?.stop()
         releaseCastLocks()
+        closeComputerSession()
         serviceScope.cancel()
         // Release the session before the players; the engine owns BOTH players.
         mediaSession?.release()
         crossfadeEngine?.release()
         crossfadeEngine = null
+        playingSongClock.clear()
         mediaSession = null
         super.onDestroy()
     }
@@ -2342,6 +2620,9 @@ class StashPlaybackService : MediaLibraryService() {
         /** Player.setPlaybackSpeed keeps pitch at 1, so Sonic time-stretches (spec §4). */
         override fun setSpeed(speed: Float) = master.setPlaybackSpeed(speed)
 
+        /** What the MediaSession's controllers read as playWhenReady: the room's, not the held-paused master's. */
+        override fun setPlayIntent(playing: Boolean) { togetherPlayer?.setPlayIntent(playing) }
+
         override val positionMs: Long get() = master.currentPosition
         override val durationMs: Long? get() = master.duration.takeIf { it != C.TIME_UNSET && it > 0 }
         override val ended: Boolean get() = master.playbackState == Player.STATE_ENDED
@@ -2376,6 +2657,36 @@ class StashPlaybackService : MediaLibraryService() {
     // ---- MediaLibrarySession.Callback ----
 
     private inner class StashSessionCallback : MediaLibrarySession.Callback {
+
+        /**
+         * A headphone or Bluetooth button while the notification shows a computer this phone is the remote for: Android hands it
+         * to the phone's own session (the one that last played sound), but the listener means the music they hear, so it goes to
+         * the computer. Everything else is Media3's.
+         */
+        @OptIn(UnstableApi::class)
+        override fun onMediaButtonEvent(
+            session: MediaSession,
+            controllerInfo: MediaSession.ControllerInfo,
+            intent: Intent,
+        ): Boolean {
+            val player = computerPlayer?.takeIf { computerSession != null }
+                ?: return super.onMediaButtonEvent(session, controllerInfo, intent)
+            val event = androidx.core.content.IntentCompat.getParcelableExtra(
+                intent, Intent.EXTRA_KEY_EVENT, android.view.KeyEvent::class.java,
+            ) ?: return super.onMediaButtonEvent(session, controllerInfo, intent)
+            val handled = computerButton(event.keyCode)
+            if (!handled) return super.onMediaButtonEvent(session, controllerInfo, intent)
+            if (event.action == android.view.KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                when (event.keyCode) {
+                    android.view.KeyEvent.KEYCODE_MEDIA_PLAY -> player.play()
+                    android.view.KeyEvent.KEYCODE_MEDIA_PAUSE, android.view.KeyEvent.KEYCODE_MEDIA_STOP -> player.pause()
+                    android.view.KeyEvent.KEYCODE_MEDIA_NEXT -> player.seekToNext()
+                    android.view.KeyEvent.KEYCODE_MEDIA_PREVIOUS -> player.seekToPrevious()
+                    else -> if (player.playWhenReady) player.pause() else player.play() // play/pause, the headset's one button
+                }
+            }
+            return true
+        }
 
         @OptIn(UnstableApi::class)
         private suspend fun resolveMediaItem(item: MediaItem, controller: MediaSession.ControllerInfo): MediaItem {
@@ -3326,4 +3637,22 @@ internal fun togetherLine(state: com.stash.core.media.listen.ListenTogetherState
     val others = room.members.filter { it.id != room.myId }.sortedBy { if (it.id == room.hostId) 0 else 1 }
     val first = others.firstOrNull() ?: return "Listening together"
     return "With ${first.name ?: "Someone"}" + if (others.size > 1) " +${others.size - 1}" else ""
+}
+
+/**
+ * Whether [item] is playable right now (so a fade into it won't error).
+ * Local/downloaded items (file/content URIs) always are. A streaming item
+ * is only playable once a resolver has produced its URL, which stamps
+ * [StashPlaybackService.EXTRA_STREAM_ORIGIN] — placeholder queue-fill http(s) URLs lack it.
+ *
+ * Nor is a URL an add-on handed out while that add-on is set aside ([isSetAside]: the player
+ * refused one of its streams). The spare is not primed on it: its slot is about to be put back as a
+ * placeholder and resolved from another source (`PlayerRepositoryImpl.resolveAgainLinksFrom`),
+ * and the spare follows the slot then ([CrossfadeEngine.isPreparedFor]).
+ */
+internal fun isResolvedForCrossfade(item: MediaItem, isSetAside: (String?) -> Boolean): Boolean {
+    val scheme = item.localConfiguration?.uri?.scheme?.lowercase() ?: return false
+    if (scheme != "http" && scheme != "https") return true
+    val origin = item.mediaMetadata.extras?.getString(StashPlaybackService.EXTRA_STREAM_ORIGIN) ?: return false
+    return !isSetAside(origin)
 }

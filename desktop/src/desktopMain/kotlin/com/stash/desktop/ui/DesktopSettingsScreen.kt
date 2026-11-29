@@ -109,8 +109,6 @@ fun DesktopSettingsScreen(
     var showSpotifyDialog by remember { mutableStateOf(false) }
     var showYouTubeDialog by remember { mutableStateOf(false) }
     var showQobuzDialog by remember { mutableStateOf(false) }
-    var showCustomQobuzEndpointDialog by remember { mutableStateOf(false) }
-    var showBitChordDialog by remember { mutableStateOf(false) }
 
     // Reactive states
     val isStreamingEnabled by streamingPreference.enabled.collectAsState(initial = true)
@@ -118,13 +116,11 @@ fun DesktopSettingsScreen(
     val currentQualityTier by qualityPreference.qualityTier.collectAsState(initial = QualityTier.MAX)
     val currentDownloadMode by losslessSourcePreferences.downloadMode.collectAsState(initial = DownloadMode.LOSSLESS)
     val youtubeFallback by losslessSourcePreferences.youtubeFallbackEnabled.collectAsState(initial = false)
-    val customLosslessEndpoint by losslessSourcePreferences.customLosslessEndpoint.collectAsState(initial = null)
-    val bitchordEndpoint by losslessSourcePreferences.bitchordEndpoint.collectAsState(initial = null)
-    val bitchordAccessToken by losslessSourcePreferences.bitchordAccessToken.collectAsState(initial = null)
     val routingRows by losslessAvailability.routingRows.collectAsState(initial = emptyList())
     val configTidalRelay by losslessConfigFetcher.tidalRelay.collectAsState()
 
-    val spotifyAuthState by tokenManager.spotifyAuthState.collectAsState()
+    val spotifyAccounts = remember(component) { component.spotifyAccounts() }
+    val spotifyAuthState by spotifyAccounts.spotifyAuthState.collectAsState()
     val youTubeAuthState by tokenManager.youTubeAuthState.collectAsState()
 
     val isSpotifyConnected = spotifyAuthState is AuthState.Connected
@@ -359,12 +355,8 @@ fun DesktopSettingsScreen(
                             )
                         }
                     }
-                    val tidalActive = !bitchordEndpoint.isNullOrBlank() || configTidalRelay != null
-                    val tidalDetail = when {
-                        !bitchordEndpoint.isNullOrBlank() -> "custom ($bitchordEndpoint)"
-                        configTidalRelay != null -> "configured (Stash relay)"
-                        else -> "not configured"
-                    }
+                    val tidalActive = configTidalRelay != null
+                    val tidalDetail = if (configTidalRelay != null) "configured (Stash relay)" else "not configured"
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -381,7 +373,7 @@ fun DesktopSettingsScreen(
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
-                                text = "Tidal Lossless (BitChord)",
+                                text = "Tidal Lossless",
                                 fontSize = 13.sp,
                                 color = MaterialTheme.colorScheme.onSurface,
                             )
@@ -453,35 +445,6 @@ fun DesktopSettingsScreen(
                         showQobuzDialog = true
                     }
                 },
-            )
-            SettingsDivider()
-
-            // Custom Qobuz Relay Endpoint
-            val isCustomQobuzConfigured = !customLosslessEndpoint.isNullOrBlank()
-            SettingsServiceRow(
-                serviceName = "Custom Qobuz Lossless Endpoint",
-                detail = if (isCustomQobuzConfigured) "Custom Qobuz relay configured: $customLosslessEndpoint" else "Optional: Connect a custom self-hosted Qobuz lossless relay URL",
-                status = if (isCustomQobuzConfigured) "Configured" else "Configure",
-                accentColor = Color(0xFF6366F1),
-                isConnected = isCustomQobuzConfigured,
-                onAction = { showCustomQobuzEndpointDialog = true },
-            )
-            SettingsDivider()
-
-            // BitChord / Tidal Relay
-            val isBitChordConfigured = !bitchordEndpoint.isNullOrBlank() || configTidalRelay != null
-            val bitChordDetail = when {
-                !bitchordEndpoint.isNullOrBlank() -> "Custom relay configured: $bitchordEndpoint"
-                configTidalRelay != null -> "Stash Tidal relay active (click to override with self-hosted BitChord)"
-                else -> "Connect self-hosted BitChord instance for Tidal HiFi lossless streaming"
-            }
-            SettingsServiceRow(
-                serviceName = "BitChord / Tidal Lossless Relay",
-                detail = bitChordDetail,
-                status = if (!bitchordEndpoint.isNullOrBlank()) "Custom" else if (configTidalRelay != null) "Active" else "Configure",
-                accentColor = Color(0xFF00B4D8),
-                isConnected = isBitChordConfigured,
-                onAction = { showBitChordDialog = true },
             )
         }
         Spacer(modifier = Modifier.height(24.dp))
@@ -621,7 +584,7 @@ fun DesktopSettingsScreen(
                         val cookie = spDcInput.trim()
                         if (cookie.isNotBlank()) {
                             scope.launch {
-                                tokenManager.connectSpotifyWithCookie(cookie)
+                                spotifyAccounts.connectSpotifyWithCookie(cookie)
                                 showSpotifyDialog = false
                             }
                         }
@@ -776,106 +739,6 @@ fun DesktopSettingsScreen(
     }
 
     // Custom Qobuz Endpoint Dialog
-    if (showCustomQobuzEndpointDialog) {
-        var customEndpointInput by remember { mutableStateOf(customLosslessEndpoint.orEmpty()) }
-
-        AlertDialog(
-            onDismissRequest = { showCustomQobuzEndpointDialog = false },
-            title = { Text("Configure Custom Qobuz Endpoint") },
-            text = {
-                Column {
-                    Text(
-                        text = "Enter the HTTPS base URL of a custom Qobuz lossless relay (e.g., https://my-qobuz-relay.workers.dev). Leave blank to clear.",
-                        fontSize = 13.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Spacer(modifier = Modifier.height(12.dp))
-                    OutlinedTextField(
-                        value = customEndpointInput,
-                        onValueChange = { customEndpointInput = it },
-                        label = { Text("Custom Qobuz Relay URL") },
-                        placeholder = { Text("https://relay.example.com") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        scope.launch {
-                            losslessSourcePreferences.setCustomLosslessEndpoint(customEndpointInput.trim().ifBlank { null })
-                            showCustomQobuzEndpointDialog = false
-                        }
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = StashPurple),
-                ) {
-                    Text("Save")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showCustomQobuzEndpointDialog = false }) {
-                    Text("Cancel")
-                }
-            },
-        )
-    }
-
-    // BitChord Relay Dialog
-    if (showBitChordDialog) {
-        var endpointInput by remember { mutableStateOf(bitchordEndpoint.orEmpty()) }
-        var tokenInput by remember { mutableStateOf(bitchordAccessToken.orEmpty()) }
-
-        AlertDialog(
-            onDismissRequest = { showBitChordDialog = false },
-            title = { Text("Configure BitChord / Lossless Relay") },
-            text = {
-                Column {
-                    Text(
-                        text = "Enter the URL of your self-hosted BitChord Tidal relay and optional access token. Token is encrypted at rest.",
-                        fontSize = 13.sp,
-                        color = Color(0xFF94A3B8),
-                    )
-                    Spacer(modifier = Modifier.height(12.dp))
-                    OutlinedTextField(
-                        value = endpointInput,
-                        onValueChange = { endpointInput = it },
-                        label = { Text("BitChord Server URL") },
-                        placeholder = { Text("https://bitchord.myhost.com") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    OutlinedTextField(
-                        value = tokenInput,
-                        onValueChange = { tokenInput = it },
-                        label = { Text("Access Token (Optional)") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        scope.launch {
-                            losslessSourcePreferences.setBitchordEndpoint(endpointInput.trim().ifBlank { null })
-                            losslessSourcePreferences.setBitchordAccessToken(tokenInput.trim().ifBlank { null })
-                            showBitChordDialog = false
-                        }
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = StashPurple),
-                ) {
-                    Text("Save")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showBitChordDialog = false }) {
-                    Text("Cancel")
-                }
-            },
-        )
-    }
 }
 
 @Composable

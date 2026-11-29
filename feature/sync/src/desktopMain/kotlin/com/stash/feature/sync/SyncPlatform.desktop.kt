@@ -55,3 +55,15 @@ internal actual fun SoundCloudMark() {
         modifier = androidx.compose.ui.Modifier.size(34.dp),
     )
 }
+
+@Composable
+internal actual fun formatShortTime(timestampMs: Long): String =
+    java.time.Instant.ofEpochMilli(timestampMs)
+        .atZone(java.time.ZoneId.systemDefault())
+        .format(java.time.format.DateTimeFormatter.ofPattern("HH:mm"))
+
+@Composable
+internal actual fun resolvePhaseLabel(item: DownloadManagementItem): String = item.phaseLabel
+
+@Composable
+internal actual fun resolveWaitingLabel(state: DownloadManagementUiState): String = state.waitingLabel

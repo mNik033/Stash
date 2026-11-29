@@ -30,6 +30,7 @@ import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import com.stash.core.common.ArtUrlUpgrader
 import com.stash.core.data.home.BecauseRow
+import com.stash.data.ytmusic.model.TrackSummary
 import com.stash.core.ui.components.AlbumSquareCard
 import com.stash.core.ui.components.HomeRailCardSize
 import com.stash.core.ui.theme.StashTheme
@@ -48,6 +49,7 @@ private val SeedArtShape = RoundedCornerShape(6.dp)
 internal fun BecauseYouLikeRows(
     rows: List<BecauseRow>,
     onPlay: (row: BecauseRow, index: Int, label: String) -> Unit,
+    onMore: ((TrackSummary) -> Unit)? = null,
 ) {
     Column {
         rows.forEach { row ->
@@ -103,6 +105,8 @@ internal fun BecauseYouLikeRows(
                         year = null,
                         isLossless = false,
                         size = HomeRailCardSize,
+                        onLongClickLabel = onMore?.let { "More options for ${song.title}" },
+                        onLongClick = onMore?.let { more -> { more(song) } },
                         onClick = { onPlay(row, index, label) },
                         modifier = Modifier.semantics(mergeDescendants = true) { contentDescription = description },
                     )

@@ -1,5 +1,18 @@
 package com.stash.data.download.di
 
+import com.stash.core.addons.AddonCatalog
+import com.stash.core.addons.AddonHostOptions
+import com.stash.core.addons.AddonInstallSigner
+import com.stash.core.addons.AddonManifestStore
+import com.stash.core.addons.AddonMediaRefusals
+import com.stash.core.addons.AddonRateGate
+import com.stash.core.addons.AddonRegistry
+import com.stash.core.addons.AddonSwitches
+import com.stash.core.addons.AddonTrust
+import com.stash.core.addons.DefaultAddons
+import com.stash.core.addons.InTreeAddonRegistry
+import com.stash.core.addons.UserAddons
+import com.stash.core.common.AppVersionProvider
 import com.stash.core.data.prefs.QualityPreference
 import com.stash.data.download.DesktopDownloadExecutor
 import com.stash.data.download.DownloadExecutor
@@ -14,6 +27,15 @@ import com.stash.data.download.files.FfmpegBinaryResolver
 import com.stash.data.download.files.FileOrganizer
 import com.stash.data.download.files.LocalImportCoordinator
 import com.stash.data.download.lossless.LosslessSource
+import com.stash.data.download.lossless.PlayOrderSwitches
+import com.stash.data.download.lossless.addon.DataStoreAddonManifestStore
+import com.stash.data.download.lossless.addon.EncryptedUserAddons
+import com.stash.data.download.lossless.addon.RateLimiterAddonGate
+import com.stash.data.download.lossless.addon.RefsMediaRefusals
+import com.stash.data.download.lossless.addon.RelayAddonSigner
+import com.stash.data.download.lossless.addon.SignedConfigAddonTrust
+import com.stash.data.download.lossless.addon.SignedConfigDefaultAddons
+import com.stash.data.download.lossless.addon.SignedIndexAddonCatalog
 import com.stash.data.download.lossless.qbdlx.QbdlxCredentialStore
 import com.stash.data.download.lossless.qbdlx.QbdlxQobuzSource
 import com.stash.data.download.lossless.qbdlx.QbdlxSigner
@@ -94,7 +116,48 @@ abstract class DesktopDownloadModule {
     @Singleton
     abstract fun bindHomeDiscoveryRepository(impl: com.stash.data.download.lossless.qbdlx.HomeDiscoveryRepositoryImpl): com.stash.core.data.discovery.HomeDiscoveryRepository
 
+    @Binds @Singleton
+    abstract fun bindAddonRegistry(impl: InTreeAddonRegistry): AddonRegistry
+
+    @Binds @Singleton
+    abstract fun bindRateGate(impl: RateLimiterAddonGate): AddonRateGate
+
+    @Binds @Singleton
+    abstract fun bindTrust(impl: SignedConfigAddonTrust): AddonTrust
+
+    @Binds @Singleton
+    abstract fun bindSigner(impl: RelayAddonSigner): AddonInstallSigner
+
+    @Binds @Singleton
+    abstract fun bindDefaultAddons(impl: SignedConfigDefaultAddons): DefaultAddons
+
+    @Binds @Singleton
+    abstract fun bindUserAddons(impl: EncryptedUserAddons): UserAddons
+
+    @Binds @Singleton
+    abstract fun bindManifestStore(impl: DataStoreAddonManifestStore): AddonManifestStore
+
+    @Binds @Singleton
+    abstract fun bindCatalog(impl: SignedIndexAddonCatalog): AddonCatalog
+
+    @Binds @Singleton
+    abstract fun bindSwitches(impl: PlayOrderSwitches): AddonSwitches
+
+    @Binds @Singleton
+    abstract fun bindMediaRefusals(impl: RefsMediaRefusals): AddonMediaRefusals
+
     companion object {
+        @Provides
+        @Singleton
+        fun provideAddonHostOptions(appVersionProvider: AppVersionProvider): AddonHostOptions = object : AddonHostOptions {
+            override val allowLocalHttp: Boolean = false
+            override val userAgent: String = appVersionProvider.versionName
+                .takeIf { it.isNotBlank() && it.all { c -> c in '!'..'~' } }
+                ?.let { "${AddonHostOptions.DEFAULT_USER_AGENT}/$it" }
+                ?: AddonHostOptions.DEFAULT_USER_AGENT
+            override val appBuildCode: Long = appVersionProvider.versionCode.toLong()
+        }
+
         @Provides
         @Singleton
         fun provideQbdlxSigner(): QbdlxSigner = QbdlxSigner()

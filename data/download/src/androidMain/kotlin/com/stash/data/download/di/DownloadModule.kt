@@ -65,4 +65,8 @@ abstract class DownloadModule {
     @Binds
     @Singleton
     abstract fun bindDownloadExecutor(impl: AndroidDownloadExecutor): DownloadExecutor
+
+    /** The one-time check for clips reads each FLAC's end through the file's own path or document. */
+    @Binds
+    abstract fun bindFlacLengthsReader(impl: com.stash.data.download.clips.FlacTailReader): com.stash.data.download.clips.FlacLengthsReader
 }

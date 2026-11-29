@@ -168,11 +168,14 @@ fun HomeScreen(
     onNavigateToPlaylist: (Long) -> Unit = {},
     onNavigateToLibrary: () -> Unit = {},
     onNavigateToAlbum: (AlbumSummary) -> Unit = {},
+    /** An artist's page, by its YouTube Music channel id and name: a New from your artists album's View Artist. */
+    onNavigateToArtist: (id: String, name: String) -> Unit = { _, _ -> },
     onSeeAllPlaylists: (String) -> Unit = {},
     onNavigateToMixBuilder: (Long?) -> Unit = {},
     // Task 7 wires the actual mix-browse destination; today a no-op from the host.
     onSeeAllMixes: (MixRail) -> Unit = {},
     onReportIssue: () -> Unit = {},
+    onOpenHomeLayout: () -> Unit = {},
     onShareMix: (Long) -> Unit = {},
     /** Community's section, from feature/community; the app fills it (spec 2026-09-26 §3). */
     communitySection: @Composable () -> Unit = {},
@@ -191,6 +194,9 @@ fun HomeScreen(
     var heroActionSheet by remember { mutableStateOf(false) }
     // Long-pressed "Your playlists" card → Open / Play All / Remove from Home.
     var pinnedSheetPlaylistId by remember { mutableStateOf<Long?>(null) }
+    // Long-pressed "Because you like" song → the app's song sheet; "New from your artists" album → its album sheet.
+    var shelfSongSheet by remember { mutableStateOf<com.stash.data.ytmusic.model.TrackSummary?>(null) }
+    var shelfAlbumSheet by remember { mutableStateOf<AlbumSummary?>(null) }
     // Opening a mix = open its materialized playlist + freshen it if stale.
     // A HomeMix's id IS its playlist id, so this reuses the existing playlist nav.
     val openMix: (Long) -> Unit = { id ->
@@ -601,7 +607,7 @@ fun HomeScreen(
                                         DiscoverHeroCard(
                                             label = "Updated daily",
                                             title = hero.title,
-                                            subtitle = hero.subtitle,
+                                            subtitle = if (hero.offline) "Switch to Online to play" else hero.subtitle,
                                             artUrl = hero.artUrl,
                                             onPlay = viewModel::playHero,
                                             onOpen = { onNavigateToPlaylist(hero.playlistId) },
@@ -777,6 +783,10 @@ fun HomeScreen(
                             albums = shelves.newFromArtists,
                             onOpen = onNavigateToAlbum,
                             lossless = false,
+                            onMore = { album ->
+                                shelfAlbumSheet = album
+                                shelvesViewModel.warmAlbum(album)
+                            },
                         )
                     }
                 }
@@ -786,13 +796,39 @@ fun HomeScreen(
                         com.stash.feature.home.shelves.BecauseYouLikeRows(
                             rows = shelves.becauseYouLike,
                             onPlay = shelvesViewModel::playRow,
+                            onMore = { song -> shelfSongSheet = song },
                         )
                     }
                 }
             }
         }
 
+        // ── Edit Home: the Home layout page, from the end of the feed ──
+        item(key = "edit_home") {
+            EditHomeButton(
+                onClick = onOpenHomeLayout,
+                modifier = Modifier.fillMaxWidth().padding(top = 28.dp, bottom = 8.dp),
+            )
+        }
+
     }
+
+    // ── Shelf sheets (long-press a Because you like or New from your artists card) ──
+    com.stash.feature.home.shelves.ShelfSongSheet(
+        song = shelfSongSheet,
+        viewModel = shelvesViewModel,
+        onDismiss = { shelfSongSheet = null },
+    )
+    com.stash.feature.home.shelves.ShelfAlbumSheet(
+        album = shelfAlbumSheet,
+        onPlay = { shelvesViewModel.playAlbum(it) },
+        onShuffle = { shelvesViewModel.playAlbum(it, shuffle = true) },
+        onPlayNext = shelvesViewModel::playAlbumNext,
+        onAddToQueue = shelvesViewModel::addAlbumToQueue,
+        onOpenAlbum = onNavigateToAlbum,
+        onGoToArtist = { album -> shelvesViewModel.openArtist(album) { id, name -> onNavigateToArtist(id, name) } },
+        onDismiss = { shelfAlbumSheet = null },
+    )
 
     // ── Streaming privacy disclosure (first-use only) ────────────────────
     if (showStreamingDisclosure) {
@@ -1392,6 +1428,8 @@ internal fun DiscoveryAlbumRow(
     topSpacing: androidx.compose.ui.unit.Dp = 16.dp,
     /** Qobuz's catalog rows are lossless; YouTube Music's releases ("New from your artists") are not marked. */
     lossless: Boolean = true,
+    /** A card's long press; null (Qobuz's rows) leaves a tap only. */
+    onMore: ((AlbumSummary) -> Unit)? = null,
 ) {
     Column {
         Spacer(Modifier.height(topSpacing))
@@ -1408,6 +1446,8 @@ internal fun DiscoveryAlbumRow(
                     year = album.year,
                     isLossless = lossless,
                     size = HomeRailCardSize,
+                    onLongClickLabel = onMore?.let { "More options for ${album.title}" },
+                    onLongClick = onMore?.let { more -> { more(album) } },
                     onClick = { onOpen(album) },
                 )
             }

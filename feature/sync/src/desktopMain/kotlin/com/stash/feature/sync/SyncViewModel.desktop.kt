@@ -2,6 +2,7 @@ package com.stash.feature.sync
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.stash.core.auth.spotify.SpotifyAccounts
 import com.stash.core.auth.TokenManager
 import com.stash.core.auth.model.AuthState
 import com.stash.core.data.blocklist.BlocklistGuard
@@ -158,9 +159,11 @@ actual open class SyncViewModel(
 
     private fun observeAuth() {
         if (tokenManager == null) return
+        val spotifyFlow = (tokenManager as? SpotifyAccounts)?.spotifyAuthState
+            ?: kotlinx.coroutines.flow.flowOf(AuthState.NotConnected)
         viewModelScope.launch {
             combine(
-                tokenManager.spotifyAuthState,
+                spotifyFlow,
                 tokenManager.youTubeAuthState,
             ) { sp, yt ->
                 Pair(sp is AuthState.Connected, yt is AuthState.Connected)
@@ -521,4 +524,8 @@ actual open class SyncViewModel(
             playlistDao?.setUserHidden(playlistId, !inLibrary)
         }
     }
+
+    actual fun onSyncOtherAccountAlbumsChanged(accountId: Long, enabled: Boolean) {}
+
+    actual fun onSyncOtherAccountMixesChanged(accountId: Long, enabled: Boolean) {}
 }

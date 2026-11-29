@@ -11,6 +11,7 @@ import com.stash.core.data.repository.MusicRepository
 import com.stash.core.data.social.LikeCoordinator
 import com.stash.core.media.PlayerRepository
 import com.stash.core.media.SleepTimerController
+import com.stash.core.media.computer.ComputerRemote
 import com.stash.data.lyrics.LyricsRepository
 import com.stash.data.lyrics.sidecar.LyricsSidecarWriter
 import com.stash.data.ytmusic.YTMusicApiClient
@@ -36,6 +37,7 @@ class AndroidNowPlayingViewModel @Inject constructor(
     lyricsOutputOffsets: LyricsOutputOffsets,
     backCovers: AlbumBackCovers,
     dataSaver: DataSaver,
+    computer: ComputerRemote,
     @ApplicationContext private val appContext: Context,
 ) : NowPlayingViewModel(
     playerRepository = playerRepository,
@@ -53,6 +55,7 @@ class AndroidNowPlayingViewModel @Inject constructor(
     lyricsOutputOffsets = lyricsOutputOffsets,
     backCovers = backCovers,
     dataSaver = dataSaver,
+    computer = computer,
 ) {
     override fun fetchBackImage(url: String) {
         SingletonImageLoader.get(appContext).enqueue(backCoverRequest(appContext, url))

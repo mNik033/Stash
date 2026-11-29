@@ -35,11 +35,19 @@ enum class TopLevelDestination(val selectedIcon: ImageVector, val unselectedIcon
 @Serializable data object EqualizerRoute
 @Serializable data object LibraryHealthRoute
 @Serializable data object PossibleDuplicatesRoute
-@Serializable data object SquidWtfCaptchaRoute
 @Serializable data object DiagnosticsPreviewRoute
 @Serializable data object SettingsPlaybackRoute
 @Serializable data object SettingsAudioQualityRoute
 @Serializable data object SettingsLosslessSourcesRoute
+/** Settings › Add-ons: the play order, each add-on's switch, Get add-ons (add-ons phase 4 §2.1). */
+@Serializable data object SettingsAddonsRoute
+/** One add-on's page (§2.9); [key]: its row in the play order, `tidal` or `addon:<id>`. Never a link. */
+@Serializable data class SettingsAddonRoute(val key: String)
+/**
+ * Add from a link (§2.2). [link]: a link shared to Stash or an official add-on's, read as the screen opens.
+ * [replace]: the handle of the add-on whose link is being replaced, from its page.
+ */
+@Serializable data class SettingsAddonAddRoute(val link: String? = null, val replace: String? = null)
 /** Settings › Accounts & Sync; [cloud]: opened from Your Stash's Cloud rows, Cloud storage is scrolled into view. */
 @Serializable data class SettingsAccountsRoute(val cloud: Boolean = false)
 /**
@@ -67,6 +75,12 @@ enum class TopLevelDestination(val selectedIcon: ImageVector, val unselectedIcon
 /** Community's See all (spec 2026-09-26 §3); [mine] opens it on Mine (after a live_limit). */
 @Serializable data class CommunityRoute(val mine: Boolean = false)
 @Serializable data class CommunityPostRoute(val postId: String)
+/** Sessions: every station on the air (Sessions step 2). One of Community's routes. */
+@Serializable data object SessionsRoute
+/** Your station: this phone's own station (Sessions step 2). One of Community's routes. */
+@Serializable data object YourStationRoute
+/** A station's page, where its `…/s/{id}` link lands (Sessions step 2). One of Community's routes. */
+@Serializable data class StationRoute(val stationId: String)
 
 /**
  * History (Pick 3). [day] = an epoch-day to open on (a later Stats "busiest day" tap), or
@@ -159,9 +173,18 @@ data class MoodRoute(val title: String, val params: String)
 @Serializable
 data class MixBrowseRoute(val rail: String)
 
-/** Full-screen per-source playlist management; [source] is a [SyncSource] name. */
+/**
+ * Full-screen per-source playlist management; [source] is a [SyncSource] name. For Spotify,
+ * [spotifyAccountId] picks an other Spotify account's page by its account id; 0 (no such id) is
+ * the main account's. [everySpotifyAccount] is the page that lists every Spotify account's, for
+ * picking what to save.
+ */
 @Serializable
-data class ManagePlaylistsRoute(val source: String)
+data class ManagePlaylistsRoute(
+    val source: String,
+    val spotifyAccountId: Long = 0L,
+    val everySpotifyAccount: Boolean = false,
+)
 
 /** The Sync tab's "History, blocked songs, undo" screen. */
 @Serializable data object SyncHistoryRoute

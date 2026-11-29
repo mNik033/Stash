@@ -97,7 +97,10 @@ fun StashNavHost(
     val top by navController.currentBackStackEntryAsState()
     LaunchedEffect(communityOn, top) {
         if (communityOn == false) {
-            while (navController.currentDestination?.let { it.hasRoute<CommunityRoute>() || it.hasRoute<CommunityPostRoute>() } == true &&
+            while (navController.currentDestination?.let {
+                    it.hasRoute<CommunityRoute>() || it.hasRoute<CommunityPostRoute>() || it.hasRoute<SessionsRoute>() ||
+                        it.hasRoute<YourStationRoute>() || it.hasRoute<StationRoute>()
+                } == true &&
                 navController.popBackStack()) Unit
         }
     }
@@ -138,6 +141,8 @@ private fun StashNavGraph(
     startDestination: Any,
 ) {
     val playerSheet = LocalPlayerSheet.current
+    // Sessions: the app's one Go live (GoLiveHost, in the scaffold).
+    val goLive = com.stash.feature.nowplaying.session.LocalGoLive.current
     NavHost(
         navController = navController,
         startDestination = startDestination,
@@ -145,6 +150,8 @@ private fun StashNavGraph(
     ) {
         composable<HomeRoute> { homeEntry ->
             HomeScreen(
+                // Edit Home: only from Home itself, so a double tap opens one page.
+                onOpenHomeLayout = { if (navController.currentBackStackEntry === homeEntry) navController.navigate(SettingsHomeLayoutRoute) },
                 onNavigateToSettings = {
                     navController.navigate(SettingsRoute) {
                         // Clear top so repeated taps don't stack Settings entries.
@@ -184,6 +191,15 @@ private fun StashNavGraph(
                         ),
                     )
                 },
+                // A New from your artists album's View Artist: the album loads first, so only while Home is still on
+                // top (a callback from before a rotation holds a destroyed entry, whose navigate() throws)
+                onNavigateToArtist = { id, name ->
+                    if (navController.currentBackStackEntry === homeEntry &&
+                        homeEntry.lifecycle.currentState.isAtLeast(Lifecycle.State.CREATED)
+                    ) {
+                        navController.navigate(SearchArtistRoute(id, name))
+                    }
+                },
                 onSeeAllPlaylists = { genre ->
                     navController.navigate(PlaylistBrowseRoute(genre))
                 },
@@ -200,6 +216,10 @@ private fun StashNavGraph(
                         onOpenPost = { id -> navController.navigate(CommunityPostRoute(id)) },
                         onSeeAll = { navController.navigate(CommunityRoute()) },
                         onPost = posting.pick,
+                        // Sessions: a Live now card is the join, and the player opens on the room.
+                        onOpenPlayer = { playerSheet?.expand() },
+                        onOpenSessions = { navController.navigate(SessionsRoute) { launchSingleTop = true } },
+                        onOpenStation = { id -> navController.navigate(StationRoute(id)) },
                     )
                 },
                 yourListeningSection = {
@@ -357,6 +377,14 @@ private fun StashNavGraph(
                     }
                 },
                 onManageSource = { source -> navController.navigate(ManagePlaylistsRoute(source.name)) },
+                onManageSpotifyAccount = { accountId ->
+                    navController.navigate(ManagePlaylistsRoute(com.stash.feature.sync.SyncSource.SPOTIFY.name, accountId))
+                },
+                onPickFromEverySpotifyAccount = {
+                    navController.navigate(
+                        ManagePlaylistsRoute(com.stash.feature.sync.SyncSource.SPOTIFY.name, everySpotifyAccount = true),
+                    )
+                },
                 onOpenHistory = { navController.navigate(SyncHistoryRoute) },
                 onOpenDownloads = { navController.navigate(DownloadManagementRoute) },
                 onOpenPlaylist = { id -> navController.navigate(PlaylistDetailRoute(id)) },
@@ -374,11 +402,14 @@ private fun StashNavGraph(
             }
         }
         composable<ManagePlaylistsRoute> {
+            val route = it.toRoute<ManagePlaylistsRoute>()
             AboveChrome {
                 ManagePlaylistsScreen(
-                    source = com.stash.feature.sync.SyncSource.valueOf(it.toRoute<ManagePlaylistsRoute>().source),
+                    source = com.stash.feature.sync.SyncSource.valueOf(route.source),
                     onBack = { navController.popBackStack() },
                     onOpenPlaylist = { id -> navController.navigate(PlaylistDetailRoute(id)) },
+                    spotifyAccountId = route.spotifyAccountId.takeIf { id -> id > 0 },
+                    everySpotifyAccount = route.everySpotifyAccount,
                 )
             }
         }
@@ -405,6 +436,7 @@ private fun StashNavGraph(
                     navController.navigate(SettingsAudioQualityRoute)
                     navController.navigate(EqualizerRoute)
                 },
+                onOpenAddons = { navController.navigate(SettingsAddonsRoute) },
                 // Through Library & Storage, where its row is, so Back from a search hit lands there.
                 onOpenYourStash = if (com.stash.app.BuildConfig.WEB_LINK_ENABLED) {
                     {
@@ -445,6 +477,45 @@ private fun StashNavGraph(
                 onBack = { navController.popBackStack() },
                 viewModel = viewModel,
             )
+        }
+        // Settings › Add-ons (add-ons phase 4 §2.1): the list, an add-on's page, Add from a link. They
+        // keep their own view models, so a link shared to Stash can open them with no Settings below.
+        composable<SettingsAddonsRoute> {
+            com.stash.feature.settings.addons.AddonsScreen(
+                onBack = { navController.popBackStack() },
+                onOpenAddon = { key -> navController.navigate(SettingsAddonRoute(key)) },
+                onAddFromLink = { link -> navController.navigate(SettingsAddonAddRoute(link = link)) },
+                // Your Qobuz account's row: its sign-in is on Lossless sources, which reads Settings' view model.
+                onOpenLosslessSources = { navController.openSettingsPage(SettingsLosslessSourcesRoute) },
+            )
+        }
+        composable<SettingsAddonRoute> { backStackEntry ->
+            com.stash.feature.settings.addons.AddonPageScreen(
+                addonKey = backStackEntry.toRoute<SettingsAddonRoute>().key,
+                onBack = { navController.popBackStack() },
+                onReplaceLink = { entryKey -> navController.navigate(SettingsAddonAddRoute(replace = entryKey)) },
+            )
+        }
+        composable<SettingsAddonAddRoute> { backStackEntry ->
+            val route = backStackEntry.toRoute<SettingsAddonAddRoute>()
+            // Its scanner fills the screen and its form sits above the keyboard: kept above the chrome.
+            AboveChrome {
+                com.stash.feature.settings.addons.AddFromLinkScreen(
+                    onBack = { navController.popBackStack() },
+                    onAdded = {
+                        when {
+                            // Replace link: back to the add-on's page.
+                            route.replace != null -> navController.popBackStack()
+                            // Added: back to the list under this screen, which shows the new row…
+                            navController.popBackStack<SettingsAddonsRoute>(inclusive = false) -> Unit
+                            // …or, opened by a share with no list below it, the list in this screen's place.
+                            else -> navController.navigate(SettingsAddonsRoute) { popUpTo<SettingsAddonAddRoute> { inclusive = true } }
+                        }
+                    },
+                    initialLink = route.link,
+                    replacingKey = route.replace,
+                )
+            }
         }
         composable<SettingsAccountsRoute> { backStackEntry ->
             // Its Spotify / YouTube Music / Discord sign-in WebViews replace the whole screen, and
@@ -506,9 +577,9 @@ private fun StashNavGraph(
             )
         }
         composable<SettingsHomeLayoutRoute> { backStackEntry ->
-            val settingsEntry = remember(backStackEntry) { navController.getBackStackEntry(SettingsRoute) }
-            val viewModel: com.stash.feature.settings.SettingsViewModel =
-                androidx.hilt.navigation.compose.hiltViewModel(settingsEntry)
+            // From Home's Edit Home there is no Settings below: the page keeps its own view model, and Back goes straight to Home.
+            val owner = remember(backStackEntry) { runCatching { navController.getBackStackEntry(SettingsRoute) }.getOrNull() ?: backStackEntry }
+            val viewModel: com.stash.feature.settings.SettingsViewModel = androidx.hilt.navigation.compose.hiltViewModel(owner)
             com.stash.feature.settings.SettingsHomeLayoutScreen(
                 onBack = { navController.popBackStack() },
                 viewModel = viewModel,
@@ -523,25 +594,6 @@ private fun StashNavGraph(
                 onNavigateToDiagnosticsPreview = { navController.navigate(DiagnosticsPreviewRoute) },
                 viewModel = viewModel,
             )
-        }
-
-        composable<SquidWtfCaptchaRoute> { backStackEntry ->
-            AboveChrome {
-                // Reach the Settings ViewModel from the parent route so the
-                // captured cookie value writes to the same DataStore the
-                // interceptor reads from. We grab the *Settings* nav entry
-                // (not this one) so the ViewModel survives this route's
-                // dispose and the value lands in prefs immediately.
-                val settingsEntry = remember(backStackEntry) {
-                    navController.getBackStackEntry(SettingsRoute)
-                }
-                val viewModel: com.stash.feature.settings.SettingsViewModel =
-                    androidx.hilt.navigation.compose.hiltViewModel(settingsEntry)
-                com.stash.feature.settings.components.SquidWtfCaptchaScreen(
-                    onCookieCaptured = viewModel::onSquidWtfCaptchaCookieChanged,
-                    onClose = { navController.popBackStack() },
-                )
-            }
         }
 
         composable<EqualizerRoute> {
@@ -639,6 +691,34 @@ private fun StashNavGraph(
                 onBack = { navController.popBackStack() },
                 onOpenPost = { id -> navController.navigate(CommunityPostRoute(id)) },
                 onPost = posting.pick,
+            )
+        }
+
+        composable<SessionsRoute> {
+            com.stash.feature.community.sessions.SessionsScreen(
+                onBack = { navController.popBackStack() },
+                onOpenPlayer = { playerSheet?.expand() },
+                onGoLive = { goLive?.begin?.invoke() },
+                onYourStation = { navController.navigate(YourStationRoute) { launchSingleTop = true } },
+                // The scaffold's recap sheet shows it: both read the one recorder.
+                onOpenRecap = hiltViewModel<com.stash.feature.nowplaying.session.SessionRecapViewModel>()::show,
+                onOpenStation = { id -> navController.navigate(StationRoute(id)) { launchSingleTop = true } },
+            )
+        }
+
+        composable<StationRoute> {
+            com.stash.feature.community.sessions.StationScreen(
+                onBack = { navController.popBackStack() },
+                onOpenPlayer = { playerSheet?.expand() },
+                onYourStation = { navController.navigate(YourStationRoute) { launchSingleTop = true } },
+            )
+        }
+
+        composable<YourStationRoute> {
+            com.stash.feature.community.sessions.YourStationScreen(
+                onBack = { navController.popBackStack() },
+                onGoLive = { goLive?.begin?.invoke() },
+                onOpenPlayer = { playerSheet?.expand() },
             )
         }
 

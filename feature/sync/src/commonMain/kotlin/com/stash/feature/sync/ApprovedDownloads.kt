@@ -40,8 +40,10 @@ data class ApprovedDownloads(
 private fun songs(n: Int) = if (n == 1) "song" else "songs"
 
 /** "Downloading 12 approved songs" while a run is going; null otherwise. */
-internal fun approvedDownloadsTitle(d: ApprovedDownloads): String? =
-    if (d.active) "Downloading ${d.total} approved ${songs(d.total)}" else null
+internal fun approvedDownloadsTitle(d: ApprovedDownloads): String? {
+    if (!d.active) return null
+    return "Downloading ${d.total} approved ${songs(d.total)}"
+}
 
 /** "3 of 12 done", plus how many didn't download (they are back in the list). */
 internal fun approvedDownloadsDetail(d: ApprovedDownloads): String {
@@ -54,5 +56,7 @@ internal fun approvedDownloadsDetail(d: ApprovedDownloads): String {
  * The snackbar when a run ends with songs downloaded ("Downloaded 12 approved
  * songs."); null when none did, since each failure already said so.
  */
-internal fun approvedDownloadsFinishedMessage(d: ApprovedDownloads): String? =
-    if (!d.active && d.done > 0) "Downloaded ${d.done} approved ${songs(d.done)}." else null
+internal fun approvedDownloadsFinishedMessage(d: ApprovedDownloads): String? {
+    if (d.active || d.done <= 0) return null
+    return "Downloaded ${d.done} approved ${songs(d.done)}."
+}

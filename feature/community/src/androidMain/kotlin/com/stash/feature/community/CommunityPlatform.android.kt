@@ -3,11 +3,18 @@ package com.stash.feature.community
 import android.content.res.Resources
 import android.widget.Toast
 import androidx.annotation.StringRes
+import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.stash.core.data.community.CommunityRepository
 import com.stash.core.data.prefs.HomeSectionsPreference
 import com.stash.core.data.repository.MusicRepository
@@ -16,6 +23,11 @@ import com.stash.core.data.social.LikeCoordinator
 import com.stash.core.media.PlayerRepository
 import com.stash.core.model.community.CommunityPost
 import com.stash.data.ytmusic.YTMusicApiClient
+import com.stash.feature.community.sessions.FirstTuneIn
+import com.stash.feature.community.sessions.RowLabel
+import com.stash.feature.community.sessions.SessionsRows
+import com.stash.feature.community.sessions.SessionsViewModel
+import com.stash.feature.community.sessions.sessionsRows
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 
@@ -83,6 +95,48 @@ internal actual fun rememberPlatformToast(): (String) -> Unit {
     return remember(context) {
         { message -> Toast.makeText(context, message, Toast.LENGTH_SHORT).show() }
     }
+}
+
+@Composable
+internal actual fun CommunitySessionsHeader(
+    now: Long,
+    showAllPostsLabel: Boolean,
+    onOpenPlayer: () -> Unit,
+    onOpenSessions: () -> Unit,
+    onOpenStation: (String) -> Unit,
+) {
+    val sessions: SessionsViewModel = hiltViewModel()
+    val sessionsState by sessions.state.collectAsStateWithLifecycle()
+    LifecycleResumeEffect(Unit) {
+        sessions.onShown()
+        onPauseOrDispose {}
+    }
+    CommunitySnackbar(sessionsState.message, sessions::messageShown)
+    CommunitySnackbar(sessionsNoteText(sessionsState.note), sessions::noteShown)
+    FirstTuneIn(sessionsState.naming, onTuneIn = sessions::confirmName, onDismiss = sessions::cancelName)
+    sessionsRows(sessionsState, SessionsViewModel.HOME_LIVE)?.let { rows ->
+        SessionsRows(
+            rows = rows,
+            tuningIn = sessionsState.tuningIn,
+            now = now,
+            onTuneIn = { sessions.tuneIn(it, onOpenPlayer) },
+            // One on the air is the join; one that isn't opens its page (when it's next on, Unfollow).
+            onStation = { station -> if (station.live != null) sessions.tuneIn(station, onOpenPlayer) else onOpenStation(station.id) },
+            onAll = onOpenSessions,
+        )
+        // The posts under the rooms say what they are: until now the section's own header did.
+        RowLabel(
+            stringResource(if (showAllPostsLabel) R.string.sessions_posts_label_all else R.string.sessions_posts_label),
+            Modifier.padding(start = 20.dp, end = 20.dp, top = 22.dp, bottom = 10.dp),
+        )
+    }
+}
+
+/** What a Sessions note says. */
+@Composable
+internal fun sessionsNoteText(note: SessionsViewModel.Note?): String? = when (note) {
+    SessionsViewModel.Note.END_YOURS_FIRST -> stringResource(R.string.sessions_end_yours_first)
+    null -> null
 }
 
 // Preserved for Android Robolectric unit tests (CommunityRowsTest, CommunityTextTest).

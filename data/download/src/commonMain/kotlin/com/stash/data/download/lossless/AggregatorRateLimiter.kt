@@ -80,7 +80,7 @@ class AggregatorRateLimiter @Inject constructor() {
      * observed inside [stateOf] / [acquire]. v0.9.17+ consumers
      * (LosslessRetryScheduler) use this to know when to re-attempt
      * deferred tracks for sources the user can't manually un-stick
-     * (kennyy server outages that clear organically).
+     * (outages that clear organically).
      *
      * Buffer of 8 with no replay: at most a small handful of resets
      * happen in quick succession (manual reset + timeout-driven reset
@@ -90,20 +90,7 @@ class AggregatorRateLimiter @Inject constructor() {
     val circuitResetEvents: SharedFlow<String> = _circuitResetEvents.asSharedFlow()
 
     init {
-        // Kennyy operator handles traffic from Monochrome's web UI users at
-        // higher rates than the conservative default. Start at 3x the default
-        // (1 token / 3s, burst 4); auto-backoff via reportRateLimited will
-        // ratchet down if the operator's actual threshold is lower.
-        configs["kennyy_qobuz"] = Config(
-            tokensPerSecond = 1.0 / 3.0,   // 1 token / 3 seconds
-            burstCapacity = 4.0,
-            backoff429Ms = 60_000L,        // 1 min pause on 429
-            circuitBreakAfter = 5,
-            circuitBreakDurationMs = 30 * 60_000L, // 30 min
-        )
-
-        // qbdlx (direct www.qobuz.com on the user's own connected account, or a
-        // relay). Slowest of the lossless sources: it hits Qobuz directly with
+        // qbdlx (direct www.qobuz.com on the user's own connected account). Slowest of the lossless sources: it hits Qobuz directly with
         // signed requests on accounts whose abuse heuristics we must not trip,
         // so 1 token / 3s, burst 2. CRITICAL: a Qobuz 429 = "slow down", NOT a
         // health failure, so `rateLimitTripsBreaker = false` (a 429 applies the
@@ -261,7 +248,19 @@ class AggregatorRateLimiter @Inject constructor() {
      * the configured backoff period â€” caller-side logic should not retry
      * before then, and [acquire] will return false for that interval.
      */
-    suspend fun reportRateLimited(sourceId: String) {
+    suspend fun reportRateLimited(sourceId: String) = rateLimited(sourceId, pauseMs = null)
+
+    /**
+     * [reportRateLimited] for a source whose answer said how long to wait: an add-on's
+     * `Retry-After` (Stash Add-ons v1, SPEC.md 7). The pause is [retryAfterMs] (held to
+     * 1 s .. 24 h) instead of the configured backoff; null means the configured backoff. Everything
+     * else (the 429 window, the self-tuning rate, the breaker count) is the same, except that a
+     * breaker this 429 trips can't shorten the pause: the source is never asked before it said.
+     */
+    suspend fun reportRateLimited(sourceId: String, retryAfterMs: Long?) =
+        rateLimited(sourceId, pauseMs = retryAfterMs?.coerceIn(1_000L, 24 * 60 * 60_000L))
+
+    private suspend fun rateLimited(sourceId: String, pauseMs: Long?) {
         mutex.withLock {
             val bucket = bucketFor(sourceId)
             val cfg = configFor(sourceId)
@@ -272,7 +271,7 @@ class AggregatorRateLimiter @Inject constructor() {
             // the breaker latch was still set, the "reset" fired a minute later
             // and LosslessRetryScheduler swept WAITING_FOR_LOSSLESS against a
             // source that had just failed five times in a row.
-            bucket.blockedUntilMs = maxOf(bucket.blockedUntilMs, now + cfg.backoff429Ms)
+            bucket.blockedUntilMs = maxOf(bucket.blockedUntilMs, now + (pauseMs ?: cfg.backoff429Ms))
             bucket.totalRateLimited++
 
             // Auto-backoff: track 429 timestamps in a rolling 60-second
@@ -302,6 +301,11 @@ class AggregatorRateLimiter @Inject constructor() {
                 bucket.consecutiveFailures++
                 maybeTripCircuitBreaker(bucket, cfg)
             }
+            // A stated pause outlasts a shorter breaker: the trip above sets the block to the
+            // breaker's duration, which can be shorter than the source asked for. Only a stated
+            // pause (the two-argument call) gets this; the configured backoff never outlasts its
+            // own breaker, so the one-argument path is exactly what it was.
+            if (pauseMs != null) bucket.blockedUntilMs = maxOf(bucket.blockedUntilMs, now + pauseMs)
         }
     }
 
@@ -334,6 +338,9 @@ class AggregatorRateLimiter @Inject constructor() {
                 isCircuitBroken = now < bucket.blockedUntilMs,
                 msUntilUnblock = (bucket.blockedUntilMs - now).coerceAtLeast(0L),
                 recentFailures = bucket.consecutiveFailures,
+                // The latch is set only when the breaker trips and is cleared just above once its
+                // block has run out: while it holds, the block is the breaker's, not a 429 pause.
+                breakerTripped = bucket.wasCircuitBroken && now < bucket.blockedUntilMs,
             )
         }
         resetEventId?.let { _circuitResetEvents.tryEmit(it) }

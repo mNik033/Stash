@@ -36,6 +36,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -49,6 +50,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AddReaction
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
@@ -303,13 +305,24 @@ fun NowPlayingScreen(
     val playbackSpeed by viewModel.playbackSpeed.collectAsStateWithLifecycle()
     var showSpeedSheet by remember { mutableStateOf(false) }
     var showCustomSpeedDialog by remember { mutableStateOf(false) }
-    val speedSheetState = rememberModalBottomSheetState()
+    // Tuning shares the speed sheet: both are "how this sounds right now".
+    val tuningUi = rememberNowPlayingTuningUi()
+    val tuningHz = tuningUi.referenceHz
+    val songTuningLine = tuningUi.songLine
+    val canMeasureTuning = tuningUi.canMeasure
+    val measuringTuning = tuningUi.measuring
+    val outputTuningLine = tuningUi.outputLine
+    var showCustomTuningDialog by remember { mutableStateOf(false) }
+    // Fully open: with Tuning's lines about the song, half height cuts the sheet off.
+    val speedSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     // The queue row (if any) whose Save-to-Playlist picker is open.
     var queueSaveTrack by remember { mutableStateOf<com.stash.core.model.Track?>(null) }
     val shareTrack by viewModel.shareTrack.collectAsStateWithLifecycle()
     // Listen Together (spec 2026-09-24 §5).
     val together: com.stash.feature.nowplaying.listen.ListenTogetherViewModel = listenTogetherViewModel()
     val togetherState by together.state.collectAsStateWithLifecycle()
+    // Read before the sheet opens, so the host's Offline hint is there on its first frame.
+    val togetherOffline by together.offlineMode.collectAsStateWithLifecycle()
     val room = togetherState as? ListenTogetherState.InRoom
     var showStartTogether by remember { mutableStateOf(false) }
     // Google Cast (spec 2026-10-06 §5). Hidden on phones without Play Services.
@@ -592,7 +605,8 @@ fun NowPlayingScreen(
             }
         }
     }
-    val fullArtOn = fullArtPref == true && fullArtPages.isNotEmpty()
+    // Not in a station's session: the room has its own, smaller cover (Sessions).
+    val fullArtOn = fullArtPref == true && fullArtPages.isNotEmpty() && room?.session == null
     // The square art's pages and full art's line up (front, back, inside) when the back is known.
     val pagesLineUp = coverArt?.back != null
     // The holder only (no colour read here): each reader takes its colour where it draws, so the
@@ -613,9 +627,17 @@ fun NowPlayingScreen(
     val isCloudSong = track?.source == com.stash.core.model.MusicSource.CLOUD
     val isSoundCloudSong = track?.soundCloudId != null || track?.source == com.stash.core.model.MusicSource.SOUNDCLOUD
     val isPreview = track?.soundCloudPreview == true && !isDownloaded
-    val actionCtx = remember(room != null, casting, postToCommunity != null, isDownloaded, castSupported, hasBrowser, onBrowser, isScannedSong, isCloudSong, isSoundCloudSong, isPreview, streams) {
+    // Sessions: Go live is offered while the Worker says Sessions is on (GoLiveHost knows), from outside a room.
+    val goLive = rememberGoLiveHandle()
+    val sessionsOn = goLive.available
+    val inSession = room?.session != null
+    val hostingSession = inSession && room?.isHost == true
+    val actionCtx = remember(room != null, inSession, hostingSession, sessionsOn, casting, postToCommunity != null, isDownloaded, castSupported, hasBrowser, onBrowser, isScannedSong, isCloudSong, isSoundCloudSong, isPreview, streams) {
         ActionContext(
             inRoom = room != null,
+            inSession = inSession,
+            hostingSession = hostingSession,
+            sessionsOn = sessionsOn,
             casting = casting,
             communityAvailable = postToCommunity != null,
             isDownloaded = isDownloaded,
@@ -638,13 +660,27 @@ fun NowPlayingScreen(
     // The ⋮ row's words: where the music plays (or how a browser session stands), else "Play on".
     val castLabel = com.stash.feature.nowplaying.cast.playOnLine(playOn)
         ?: stringResource(NowPlayingR.string.play_on_title)
-    val visualState = remember(radioLabel != null, radioTuning, radioPlaying, reading, togetherState, playbackSpeed, isDownloaded, castConnectingTo, castingTo, castLabel) {
+    val tuningMark = tuningMark(tuningHz)
+    // Go live's words: how many are listening while on the air, "Going live…" while the session opens.
+    val listeners = room?.session?.listeners ?: 0
+    val goingLive = goLive.busy || (togetherState as? ListenTogetherState.Connecting)?.let { it.hosting && it.station != null } == true
+    val goLiveLabel = when {
+        hostingSession && listeners > 0 -> "On air · $listeners"
+        hostingSession -> "On air"
+        goingLive -> "Going live…"
+        else -> "Go live"
+    }
+    val visualState = remember(radioLabel != null, radioTuning, radioPlaying, reading, togetherState, playbackSpeed, tuningHz, tuningMark, isDownloaded, castConnectingTo, castingTo, castLabel, goLiveLabel, hostingSession) {
         ActionVisualState(
+            goLiveLabel = goLiveLabel,
+            onAir = hostingSession,
             radioActive = radioLabel != null,
             radioTuning = radioTuning,
             lyricsOpen = reading,
             together = togetherState,
             speed = playbackSpeed,
+            tuningHz = tuningHz,
+            tuningMark = tuningMark,
             isDownloaded = isDownloaded,
             castConnectingTo = castConnectingTo,
             castingTo = castingTo,
@@ -659,7 +695,7 @@ fun NowPlayingScreen(
     val rowFit = remember(pins, actionCtx, rowWidthDp, hasArt) {
         fitTopRow(topRowActions(pins, actionCtx), rowWidthDp, extraSlots = if (hasArt) 1 else 0)
     }
-    val onAction: (NowPlayingAction) -> Unit = remember(radioTuning, radioLabel, togetherState, track, postToCommunity) {
+    val onAction: (NowPlayingAction) -> Unit = remember(radioTuning, radioLabel, togetherState, track, postToCommunity, goLive, hostingSession) {
         { action ->
             when (action) {
                 // The speaker sheet the Cast button opens: pick a speaker, or control / disconnect.
@@ -678,6 +714,9 @@ fun NowPlayingScreen(
                     is ListenTogetherState.Connecting -> Unit
                     ListenTogetherState.Idle -> showStartTogether = true
                 }
+                // The first time, the sheet that names the station; after that, one tap. On the air it opens the
+                // session's sheet (End session).
+                NowPlayingAction.GO_LIVE -> if (hostingSession) showSession = true else goLive.begin()
                 NowPlayingAction.SAVE_TO_PLAYLIST -> showSaveSheet = true
                 NowPlayingAction.SHARE -> shareRequested = viewModel.onShareCurrent()
                 NowPlayingAction.POST_TO_COMMUNITY ->
@@ -769,6 +808,9 @@ fun NowPlayingScreen(
             onAnswer = together::answerSuggestion,
             onMakeHost = together::makeHost,
             onEditQueue = together::editQueue,
+            offlineMode = togetherOffline,
+            onGuestsAddChange = together::setGuestsAdd,
+            onUnqueue = together::unqueue,
             onCopyLink = { copyInvite(it) },
             onShare = { shareInvite(it) },
             onLeave = {
@@ -794,6 +836,21 @@ fun NowPlayingScreen(
             onCustom = { showSpeedSheet = false; showCustomSpeedDialog = true },
             onDismiss = { showSpeedSheet = false },
             sheetState = speedSheetState,
+            tuningHz = tuningHz.takeIf { tuningUi.available },
+            onTuningSelect = { tuningUi.onSet(it); showSpeedSheet = false },
+            onTuningCustom = { showSpeedSheet = false; showCustomTuningDialog = true },
+            songTuningLine = songTuningLine,
+            onMeasureAgain = tuningUi.onMeasureAgain.takeIf { canMeasureTuning },
+            measuringTuning = measuringTuning,
+            outputTuningLine = outputTuningLine,
+        )
+    }
+
+    if (showCustomTuningDialog) {
+        CustomTuningDialog(
+            initial = tuningHz,
+            onConfirm = { tuningUi.onSet(it); showCustomTuningDialog = false },
+            onDismiss = { showCustomTuningDialog = false },
         )
     }
 
@@ -829,10 +886,14 @@ fun NowPlayingScreen(
     }
 
     if (showSignalPath) {
+        // A cloud song names its account: with two Google Drives, that's which one it plays from.
+        val cloudSource by androidx.compose.runtime.produceState<String?>(null, track?.id, track?.cloudUri) {
+            value = track?.let { signalPathViewModel.cloudSource(it) }
+        }
         com.stash.feature.nowplaying.ui.SignalPathSheet(
             onDismiss = { showSignalPath = false },
             onOpenSettings = null,
-            service = com.stash.core.media.streaming.StreamService.displayName(track?.streamOrigin),
+            service = cloudSource ?: com.stash.core.media.streaming.StreamService.displayName(track?.streamOrigin),
             viewModel = signalPathViewModel,
         )
     }
@@ -1112,7 +1173,51 @@ fun NowPlayingScreen(
                 }
             }
 
-            Column(modifier = Modifier.fillMaxSize().padding(bottom = navBarInset)) {
+            // Sessions: a station's session has its own room in place of the player's content (UX spec 2026-11-20 §4).
+            // The host keeps the player's own controls there.
+            if (room?.session != null) {
+                PlatformSessionRoom(
+                    room = room,
+                    song = SessionRoomSong(
+                        title = track?.title ?: room.track?.title.orEmpty(),
+                        artist = track?.artist ?: room.track?.artist.orEmpty(),
+                        art = artModel,
+                        durationMs = uiState.durationMs,
+                        playing = uiState.playWhenReady || uiState.isPlaying,
+                        progress = { progressFraction(playerPosition.value, uiState.durationMs) },
+                        elapsedMs = { playerPosition.value },
+                        // An All Songs file can't be liked (no library row): no heart.
+                        liked = track?.takeUnless { it.isScannedSong }?.let { it.stashLikedAt != null },
+                        album = track?.album,
+                    ),
+                    reactions = together.reactions,
+                    animate = ambientAnimationEnabled,
+                    onCollapse = onDismiss,
+                    onReact = together::react,
+                    onRejoin = together::rejoin,
+                    onLike = viewModel::onLikeTap,
+                    onSeek = viewModel::onSeekTo,
+                    onEnd = together::end,
+                    onGoToArtist = viewModel::onTrackInfoTapped,
+                    hostControls = { openTray ->
+                        PlaybackControls(
+                            isPlaying = uiState.playWhenReady || uiState.isPlaying,
+                            isBuffering = uiState.isBuffering && (uiState.playWhenReady || uiState.isPlaying),
+                            shuffleEnabled = uiState.shuffleEnabled,
+                            repeatMode = uiState.repeatMode,
+                            onPlayPauseClick = viewModel::onPlayPauseClick,
+                            onSkipNext = viewModel::onSkipNext,
+                            onSkipPrevious = viewModel::onSkipPrevious,
+                            onToggleShuffle = viewModel::onToggleShuffle,
+                            onCycleRepeatMode = viewModel::onCycleRepeatMode,
+                            onReact = together::react,
+                            onOpenReact = openTray,
+                            canSkip = true,
+                        )
+                    },
+                    modifier = Modifier.then(controlsLayer).statusBarsPadding().padding(bottom = navBarInset),
+                )
+            } else Column(modifier = Modifier.fillMaxSize().padding(bottom = navBarInset)) {
                 // -- Top row: dismiss, then cast, the pinned actions, ⋮ and (pinned) queue. It stays
                 // put while the art and the lyrics swap beneath it. --
                 Column(
@@ -1203,6 +1308,7 @@ fun NowPlayingScreen(
                                     fullArtText = if (fullArtOn) fullArtTextAnchor else null,
                                     art = {
                                     // -- Album art: NowPlayingBody sizes this slot (a square) --
+                                    Box(Modifier.fillMaxSize()) {
                                     Box(
                                         modifier = Modifier
                                             .fillMaxSize()
@@ -1288,10 +1394,12 @@ fun NowPlayingScreen(
                                         // Full art: a swipe across the art turns its page; the square's own
                                         // gestures (skip, seek, turn over) wait under it.
                                         if (fullArtOn && !reading) com.stash.feature.nowplaying.ui.FullArtSwipe(fullArt)
-                                        if (room != null) {
-                                            // "Maya joined", "Rawn skipped": over the art, so the layout never shifts.
-                                            com.stash.feature.nowplaying.listen.SessionEventChip(together.events, room.myId, Modifier.align(Alignment.TopCenter))
-                                        }
+                                    }
+                                    if (room != null) {
+                                        // "Maya joined", "Sam added Xtal": over the art, so the layout never shifts. Outside the
+                                        // box above: Full art (on by default) makes that box invisible, and the chip with it.
+                                        com.stash.feature.nowplaying.listen.SessionEventChip(together.events, room.myId, Modifier.align(Alignment.TopCenter).then(controlsLayer))
+                                    }
                                     }
                                     },
                                     stack = {
@@ -1351,11 +1459,14 @@ fun NowPlayingScreen(
                                             // The live verdict ("Bit-perfect", "Hi-Res") rides on the end;
                                             // tapping opens the full signal path, the only place that
                                             // says when Android resampled the song.
-                                            val badge = signalVerdict?.let { with(com.stash.feature.nowplaying.ui.SignalPathBadge) { it.badge() } }
+                                            // On a computer this phone is the remote for, the line is what the computer said
+                                            // it plays: this phone's own signal path and its verdict say nothing about it.
+                                            val onComputer = playOn.computer != null
+                                            val badge = signalVerdict?.takeUnless { onComputer }?.let { with(com.stash.feature.nowplaying.ui.SignalPathBadge) { it.badge() } }
                                             QualityLine(
                                                 qualityText = if (badge != null) "$qualityText \u00B7 $badge" else qualityText,
-                                                isStreaming = uiState.isStreaming,
-                                                onClick = { showSignalPath = true },
+                                                isStreaming = uiState.isStreaming && !onComputer,
+                                                onClick = if (onComputer) null else { { showSignalPath = true } },
                                                 alignStart = alignStart,
                                             )
                                         }
@@ -1506,7 +1617,7 @@ fun NowPlayingScreen(
                     }
                 }
             }
-            if (room != null) com.stash.feature.nowplaying.listen.FloatingReactions(together.reactions, animate = ambientAnimationEnabled, modifier = Modifier.fillMaxSize().then(controlsLayer))
+            if (room != null && room.session == null) com.stash.feature.nowplaying.listen.FloatingReactions(together.reactions, animate = ambientAnimationEnabled, modifier = Modifier.fillMaxSize().then(controlsLayer))
             com.stash.feature.nowplaying.ui.PageZoomLayer(pageZoom)
         }
     }
@@ -2064,6 +2175,8 @@ private fun PlaybackControls(
     onToggleShuffle: () -> Unit,
     onCycleRepeatMode: () -> Unit,
     onReact: ((String) -> Unit)? = null,
+    /** A session's host: React opens the room's tray (text faces, phrases) instead of the six emoji. */
+    onOpenReact: (() -> Unit)? = null,
     /** False for a Listen Together listener: the room skips, so the slots stay empty rather than dead. */
     canSkip: Boolean = true,
 ) {
@@ -2140,7 +2253,11 @@ private fun PlaybackControls(
         }
 
         // Repeat; in a session, React.
-        if (onReact != null) {
+        if (onOpenReact != null) {
+            IconButton(onClick = onOpenReact) {
+                Icon(Icons.Default.AddReaction, contentDescription = "React", tint = npInk())
+            }
+        } else if (onReact != null) {
             com.stash.feature.nowplaying.listen.ReactionButton(onReact = onReact)
         } else IconButton(onClick = onCycleRepeatMode) {
             Icon(
@@ -2349,6 +2466,17 @@ private fun SpeedSheet(
     onCustom: () -> Unit,
     onDismiss: () -> Unit,
     sheetState: androidx.compose.material3.SheetState,
+    /** Tuning's reference, or null to leave its row out (no engine on this phone). */
+    tuningHz: Float? = null,
+    onTuningSelect: (Float) -> Unit = {},
+    onTuningCustom: () -> Unit = {},
+    /** What Tuning did to the playing song, under the chips. */
+    songTuningLine: SongTuningLine = SongTuningLine.None,
+    /** "Measure again", or null when the song has no file on this phone to measure. */
+    onMeasureAgain: (() -> Unit)? = null,
+    measuringTuning: Boolean = false,
+    /** What the output measures as, a few seconds into a retuned song. */
+    outputTuningLine: OutputTuningLine? = null,
 ) {
     val extendedColors = com.stash.core.ui.theme.StashTheme.extendedColors
     ModalBottomSheet(
@@ -2361,6 +2489,7 @@ private fun SpeedSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(androidx.compose.foundation.rememberScrollState())
                 .padding(horizontal = 24.dp)
                 .padding(bottom = 36.dp),
         ) {
@@ -2430,8 +2559,156 @@ private fun SpeedSheet(
 
             Spacer(Modifier.height(4.dp))
             SheetOptionRow(icon = Icons.Default.Edit, label = "Custom", onClick = onCustom)
+
+            if (tuningHz != null) {
+                Spacer(Modifier.height(12.dp))
+                Text(
+                    text = tuningHeading(tuningHz),
+                    style = MaterialTheme.typography.titleSmall,
+                    modifier = Modifier.padding(bottom = 8.dp),
+                )
+                TuningChips(tuningHz = tuningHz, onSelect = onTuningSelect, onCustom = onTuningCustom)
+                val songText = songTuningText(songTuningLine)
+                if (songText != null) {
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        text = songText,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    if (outputTuningLine != null) {
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = outputTuningText(outputTuningLine),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (outputTuningLine.onTarget) MaterialTheme.colorScheme.primary
+                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    if (onMeasureAgain != null) {
+                        androidx.compose.material3.TextButton(
+                            onClick = onMeasureAgain,
+                            enabled = !measuringTuning,
+                            contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
+                        ) {
+                            Text(
+                                stringResource(
+                                    if (measuringTuning) NowPlayingR.string.np_tuning_measuring else NowPlayingR.string.np_tuning_measure_again,
+                                ),
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
+}
+
+/**
+ * Tuning's chips in the speed sheet: 440 · 432 · 444 · Custom. A value off that list selects
+ * Custom and shows on it ("431.5"); Custom opens the exact-Hz entry. Four to a row when every
+ * label fits, else two, like the speed presets.
+ */
+@Composable
+private fun TuningChips(tuningHz: Float, onSelect: (Float) -> Unit, onCustom: () -> Unit) {
+    val locale = tuningLocale()
+    val customWord = stringResource(NowPlayingR.string.np_tuning_custom)
+    val custom = tuningHz !in com.stash.core.model.TuningMath.QUICK_PRESETS
+    val labels = com.stash.core.model.TuningMath.QUICK_PRESETS.map { com.stash.core.model.TuningMath.number(it, locale) } +
+        (if (custom) com.stash.core.model.TuningMath.number(tuningHz, locale) else customWord)
+    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+        val labelStyle = MaterialTheme.typography.labelMedium
+        val measurer = androidx.compose.ui.text.rememberTextMeasurer()
+        val density = androidx.compose.ui.platform.LocalDensity.current
+        val widestLabelPx = remember(labelStyle, density, labels) {
+            (labels + customWord).maxOf { measurer.measure(it, labelStyle, maxLines = 1).size.width }
+        }
+        val columns = with(density) {
+            speedPresetColumns(
+                rowWidthPx = constraints.maxWidth,
+                widestChipPx = widestLabelPx + SpeedChipLabelInset.roundToPx(),
+                gapPx = 8.dp.roundToPx(),
+            )
+        }
+        Column {
+            labels.indices.chunked(columns).forEach { row ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    row.forEach { i ->
+                        val isCustom = i == labels.lastIndex
+                        FilterChip(
+                            selected = if (isCustom) custom else tuningHz == com.stash.core.model.TuningMath.QUICK_PRESETS[i],
+                            onClick = { if (isCustom) onCustom() else onSelect(com.stash.core.model.TuningMath.QUICK_PRESETS[i]) },
+                            label = {
+                                Text(
+                                    text = labels[i],
+                                    style = labelStyle,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    textAlign = TextAlign.Center,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                )
+                            },
+                            colors = androidx.compose.material3.FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                            ),
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+            }
+        }
+    }
+}
+
+/**
+ * Exact Tuning entry, from the speed sheet's Custom chip: the same field rules and words as
+ * Settings' (any script's digits, one decimal at most, the range's ends said before Set, anything
+ * that isn't a number refused).
+ */
+@Composable
+private fun CustomTuningDialog(
+    initial: Float,
+    onConfirm: (Float) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val math = com.stash.core.model.TuningMath
+    val locale = tuningLocale()
+    var text by androidx.compose.runtime.saveable.rememberSaveable {
+        mutableStateOf(if (math.isRetuned(initial)) math.number(initial, locale) else "")
+    }
+    val entry = math.parse(text)
+    val value = (entry as? com.stash.core.model.TuningMath.Entry.Value)?.hz
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(NowPlayingR.string.np_tuning_custom_title)) },
+        text = {
+            androidx.compose.material3.OutlinedTextField(
+                value = text,
+                onValueChange = { new -> math.hzInput(new)?.let { text = it } },
+                label = { Text(stringResource(NowPlayingR.string.np_tuning_exact_label)) },
+                suffix = { Text(stringResource(NowPlayingR.string.np_tuning_hz_suffix)) },
+                singleLine = true,
+                isError = entry is com.stash.core.model.TuningMath.Entry.Invalid,
+                supportingText = { Text(tuningEntryLine(entry)) },
+                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                    keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal,
+                ),
+            )
+        },
+        confirmButton = {
+            TextButton(onClick = { value?.let(onConfirm) }, enabled = value != null) {
+                Text(stringResource(NowPlayingR.string.np_tuning_set))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(stringResource(NowPlayingR.string.np_tuning_cancel)) }
+        },
+    )
 }
 
 /**

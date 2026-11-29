@@ -106,6 +106,8 @@ fun ManagePlaylistsScreen(
     source: SyncSource,
     onBack: () -> Unit,
     onOpenPlaylist: (Long) -> Unit = {},
+    spotifyAccountId: Long? = null,
+    everySpotifyAccount: Boolean = false,
     viewModel: SyncViewModel = syncViewModel(),
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -135,11 +137,20 @@ fun ManagePlaylistsScreen(
         return
     }
 
-    val rows = uiState.playlistRows().filter { it.source == source }
+    val every = everySpotifyAccount && source == SyncSource.SPOTIFY
+    val otherAccountId = spotifyAccountId.takeIf { source == SyncSource.SPOTIFY && !every }
+    val otherAccount = otherAccountId?.let { id -> uiState.spotifyOtherAccounts.firstOrNull { it.id == id } }
+    val groups = if (every && uiState.spotifyOtherAccounts.isNotEmpty()) uiState.spotifyAccountGroups() else null
+    val rows = uiState.accountPageRows(source, otherAccountId, everySpotifyAccount = every)
     val (playlists, albums, mixes, liked) = manageLists(rows)
     // Spotify's tab is always there: its switch decides whether saved albums sync at all.
     val showAlbumsTab = source == SyncSource.SPOTIFY || albums.isNotEmpty()
-    val name = when (source) { SyncSource.SPOTIFY -> "Spotify"; SyncSource.SOUNDCLOUD -> "SoundCloud"; else -> "YouTube Music" }
+    val name = when {
+        otherAccount != null -> "Spotify · ${otherAccount.name}"
+        source == SyncSource.SPOTIFY -> "Spotify"
+        source == SyncSource.SOUNDCLOUD -> "SoundCloud"
+        else -> "YouTube Music"
+    }
     val brand = if (source == SyncSource.SOUNDCLOUD) androidx.compose.ui.graphics.Color(0xFFFF5500) else if (source == SyncSource.SPOTIFY) StashTheme.extendedColors.spotifyGreen else StashTheme.extendedColors.youtubeRed
 
     var tab by rememberSaveable { mutableStateOf(if (source == SyncSource.SOUNDCLOUD) ManageTab.LIKED else ManageTab.PLAYLISTS) }
@@ -302,11 +313,12 @@ fun ManagePlaylistsScreen(
             // The discovery switch shows even with no mixes yet, so they can be
             // stopped before the first sync pulls any in (#335, #344).
             if (tab == ManageTab.MIXES) {
-                item(key = "mixes-discovery") {
-                    DiscoverMixesRow(
-                        enabled = uiState.discoverAutoMixes,
-                        onChange = viewModel::onDiscoverAutoMixesChanged,
-                    )
+                if (groups == null) {
+                    item(key = "mixes-discovery") {
+                        if (otherAccount != null || otherAccountId == null) {
+                            MixesSwitchFor(otherAccount, uiState, viewModel)
+                        }
+                    }
                 }
                 // What Stack means, once, above the mixes that have it.
                 if (shown.any { it.stackable && !it.userHidden }) {
@@ -321,12 +333,11 @@ fun ManagePlaylistsScreen(
                 }
             }
             // Shown before the first album arrives, so saved albums can be kept out from the start.
-            if (tab == ManageTab.ALBUMS && source == SyncSource.SPOTIFY) {
+            if (tab == ManageTab.ALBUMS && source == SyncSource.SPOTIFY && groups == null) {
                 item(key = "albums-sync") {
-                    SyncSavedAlbumsRow(
-                        enabled = uiState.syncSpotifySavedAlbums,
-                        onChange = viewModel::onSyncSpotifySavedAlbumsChanged,
-                    )
+                    if (otherAccount != null || otherAccountId == null) {
+                        SpotifyAlbumsSwitchFor(otherAccount, uiState, viewModel)
+                    }
                 }
             }
             if (tab == ManageTab.LIKED && source == SyncSource.YOUTUBE) {
@@ -336,6 +347,39 @@ fun ManagePlaylistsScreen(
                         onChange = viewModel::onYoutubeLikedStudioOnlyChanged,
                     )
                 }
+            }
+
+            val rowContent: @Composable (SyncPlaylistRow) -> Unit = { row ->
+                PlaylistSaveRow(
+                    row = row,
+                    saved = row.saved(streamOnly),
+                    onToggle = { viewModel.onSavePlaylist(row.id, it) },
+                    onSetInLibrary = { viewModel.onSetInLibrary(row.id, it) },
+                    onSetStack = { viewModel.onSetStack(row.id, it) },
+                    onOpen = { onOpenPlaylist(row.id) },
+                )
+            }
+            val (out, inLibrary) = shown.partition { it.userHidden }
+
+            groups?.forEach { group ->
+                val other = group.otherAccount
+                val groupKey = other?.id ?: 0L
+                val groupIds = group.rows.mapTo(HashSet()) { it.id }
+                val inThisTab = inLibrary.filter { it.id in groupIds }
+                val switchFirst = tab == ManageTab.MIXES || tab == ManageTab.ALBUMS
+                if (inThisTab.isEmpty() && !switchFirst) return@forEach
+                item(key = "group-$groupKey") {
+                    AccountGroupHeader(
+                        name = other?.let { "Spotify · ${it.name}" } ?: "Spotify",
+                    )
+                }
+                if (tab == ManageTab.MIXES) {
+                    item(key = "group-$groupKey-mixes") { MixesSwitchFor(other, uiState, viewModel) }
+                }
+                if (tab == ManageTab.ALBUMS) {
+                    item(key = "group-$groupKey-albums") { SpotifyAlbumsSwitchFor(other, uiState, viewModel) }
+                }
+                items(inThisTab, key = { it.id }) { rowContent(it) }
             }
 
             if (shown.isEmpty()) {
@@ -352,18 +396,7 @@ fun ManagePlaylistsScreen(
                     )
                 }
             } else {
-                val rowContent: @Composable (SyncPlaylistRow) -> Unit = { row ->
-                    PlaylistSaveRow(
-                        row = row,
-                        saved = row.saved(streamOnly),
-                        onToggle = { viewModel.onSavePlaylist(row.id, it) },
-                        onSetInLibrary = { viewModel.onSetInLibrary(row.id, it) },
-                        onSetStack = { viewModel.onSetStack(row.id, it) },
-                        onOpen = { onOpenPlaylist(row.id) },
-                    )
-                }
-                val (out, inLibrary) = shown.partition { it.userHidden }
-                items(inLibrary, key = { it.id }) { rowContent(it) }
+                if (groups == null) items(inLibrary, key = { it.id }) { rowContent(it) }
                 // What was taken out folds away; a search opens it, so a match is never hidden.
                 if (out.isNotEmpty()) {
                     val open = showOut || q.isNotBlank()
@@ -611,6 +644,78 @@ private fun DiscoverMixesRow(
                     "Daily Mixes and similar are added as they appear"
                 } else {
                     "Off — no new mixes are added, and syncs run shorter"
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        com.stash.core.ui.components.StashSwitch(
+            checked = enabled,
+            onCheckedChange = onChange,
+        )
+    }
+}
+
+@Composable
+private fun MixesSwitchFor(other: SpotifyOtherAccount?, uiState: SyncUiState, viewModel: SyncViewModel) {
+    if (other != null) {
+        OtherAccountMixesRow(enabled = other.syncMixes, onChange = { viewModel.onSyncOtherAccountMixesChanged(other.id, it) })
+    } else {
+        DiscoverMixesRow(enabled = uiState.discoverAutoMixes, onChange = viewModel::onDiscoverAutoMixesChanged)
+    }
+}
+
+@Composable
+private fun SpotifyAlbumsSwitchFor(other: SpotifyOtherAccount?, uiState: SyncUiState, viewModel: SyncViewModel) {
+    if (other != null) {
+        SyncSavedAlbumsRow(enabled = other.syncAlbums, onChange = { viewModel.onSyncOtherAccountAlbumsChanged(other.id, it) })
+    } else {
+        SyncSavedAlbumsRow(enabled = uiState.syncSpotifySavedAlbums, onChange = viewModel::onSyncSpotifySavedAlbumsChanged)
+    }
+}
+
+@Composable
+private fun AccountGroupHeader(name: String) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Box(Modifier.size(8.dp).clip(CircleShape).background(StashTheme.extendedColors.spotifyGreen))
+        Text(
+            text = name,
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onBackground,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun OtherAccountMixesRow(
+    enabled: Boolean,
+    onChange: (Boolean) -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onChange(!enabled) }
+            .padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = "Sync mixes from this account",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Text(
+                text = if (enabled) {
+                    "Daily Mixes and similar from this account are added"
+                } else {
+                    "Off — keeps Home focused on your main account's mixes"
                 },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,

@@ -65,6 +65,7 @@ object DesktopViewModelModule {
         musicRepository: MusicRepository,
         playerRepository: PlayerRepository,
         tokenManager: TokenManager,
+        spotifyAccounts: com.stash.core.auth.spotify.SpotifyAccounts,
         playlistImageHelper: PlaylistImageHelper,
         localImportCoordinator: LocalImportCoordinator,
         streamingPreference: StreamingPreference,
@@ -79,6 +80,7 @@ object DesktopViewModelModule {
         musicRepository = musicRepository,
         playerRepository = playerRepository,
         tokenManager = tokenManager,
+        spotifyAccounts = spotifyAccounts,
         playlistImageHelper = playlistImageHelper,
         localImportCoordinator = localImportCoordinator,
         streamingPreference = streamingPreference,
@@ -305,7 +307,7 @@ object DesktopViewModelModule {
         streamingPreference: StreamingPreference,
         delegateProvider: javax.inject.Provider<TrackActionsDelegate>,
         losslessPrefetcher: LosslessUrlPrefetcher,
-        tokenManager: TokenManager,
+        spotifyAccounts: com.stash.core.auth.spotify.SpotifyAccounts,
     ): DesktopArtistProfileViewModelFactory = DesktopArtistProfileViewModelFactory(
         artistCache = artistCache,
         albumCache = albumCache,
@@ -315,7 +317,7 @@ object DesktopViewModelModule {
         streamingPreference = streamingPreference,
         delegateProvider = delegateProvider,
         losslessPrefetcher = losslessPrefetcher,
-        tokenManager = tokenManager,
+        spotifyAccounts = spotifyAccounts,
     )
 
     @Provides
@@ -571,7 +573,7 @@ class DesktopArtistProfileViewModelFactory(
     private val streamingPreference: StreamingPreference,
     private val delegateProvider: javax.inject.Provider<TrackActionsDelegate>,
     private val losslessPrefetcher: LosslessUrlPrefetcher,
-    private val tokenManager: TokenManager,
+    private val spotifyAccounts: com.stash.core.auth.spotify.SpotifyAccounts,
 ) {
     fun create(
         artistId: String,
@@ -592,7 +594,7 @@ class DesktopArtistProfileViewModelFactory(
             streamingPreference = streamingPreference,
             delegate = delegateProvider.get(),
             losslessPrefetcher = losslessPrefetcher,
-            tokenManager = tokenManager,
+            spotifyAccounts = spotifyAccounts,
         )
     }
 }

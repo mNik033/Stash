@@ -56,6 +56,14 @@ class AndroidNowPlayingPreference @Inject constructor(@ApplicationContext privat
         context.nowPlayingDataStore.edit { it[fullArtKey] = on }
     }
 
+    /**
+     * Turns [fullArt] over in one DataStore edit, which reads and writes together: two quick taps are
+     * two flips (each used to read the same not-yet-updated value and write the same answer).
+     */
+    override suspend fun toggleFullArt() {
+        context.nowPlayingDataStore.edit { it[fullArtKey] = !(it[fullArtKey] ?: true) }
+    }
+
     private val titleAlignKey = stringPreferencesKey("title_align")
 
     /** Unset or unknown reads as [NpTitleAlign.DEFAULT]. */

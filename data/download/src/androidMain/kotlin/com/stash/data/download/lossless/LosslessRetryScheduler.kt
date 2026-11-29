@@ -1,24 +1,23 @@
 package com.stash.data.download.lossless
 
 import android.content.Context
+import android.util.Log
 import androidx.work.BackoffPolicy
 import androidx.work.ExistingWorkPolicy
 import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import androidx.work.workDataOf
-import com.stash.data.download.lossless.qobuz.QobuzSource
 import com.stash.data.download.lossless.quota.LosslessQuota
 import com.stash.data.download.lossless.tidal.TidalAacResolver
-import com.stash.data.download.lossless.relay.LosslessRelayClient
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.filterNotNull
@@ -28,32 +27,29 @@ import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.onEach
 
 /**
- * Eager-bound singleton that observes three signals and enqueues a
+ * Eager-bound singleton that observes these signals and enqueues a
  * [LosslessRetryWorker] on each transition that could plausibly turn
  * a previously-null lossless resolution into a non-null one:
  *
- *  1. The user's captcha cookie value changes (fresh squid attempt
- *     possible).
- *  2. [QobuzSource.lastKnownBadCookie] clears or rotates (squid self-
- *     recovered, or user pasted a different value than the rejected one).
- *  3. [AggregatorRateLimiter.circuitResetEvents] emits any source id
- *     (kennyy outage cleared, or user manually reset the breaker).
- *  4. [LosslessRelayClient.pacedEvents]: the relay asked a download to wait
- *     (streams first). Enqueued with that wait as its initial delay; the
- *     worker then retries on WorkManager's backoff while the pool stays paced.
- *  5. [LosslessQuota]: the day's lossless allowance ran out. Downloads with
+ *  1. [AggregatorRateLimiter.circuitResetEvents] emits any source id
+ *     (a source's breaker cooled off on its own).
+ *  2. [LosslessQuota]: the day's lossless allowance ran out. Downloads with
  *     the lossy fallback off wait for FLAC, so a sweep is booked for just after
  *     the reset, under its own unique name ([RESET_WORK_NAME]) so an earlier
  *     sweep already queued cannot swallow it. It re-queues without resolving
  *     ([LosslessRetryWorker.KEY_AT_RESET]). Every spent answer books again
- *     ([LosslessQuota.spentAnswers]): a sweep that ran before the relays' day
+ *     ([LosslessQuota.spentAnswers]): a sweep that ran before the relay's day
  *     turned over, whose downloads came back capped, gets another for the reset
- *     they report. The wait is on the relays' clock ([LosslessQuota.nowSec]).
+ *     it reports. The wait is on the relay's clock ([LosslessQuota.nowSec]).
+ *  3. The Download quality changed.
+ *  4. Tidal was busy, paced or failing for a download that then waited: a Tidal sweep that only
+ *     re-queues the downloads that waited for Tidal ([LosslessRetryWorker.KEY_TIDAL_BUSY_ONLY]).
  *
  * No periodic polling — these signals cover every state transition
  * that matters. Worker is enqueued under a unique work name with
  * [ExistingWorkPolicy.KEEP] so multiple triggers within a short window
- * collapse to a single sweep.
+ * collapse to a single sweep; the Tidal sweep keeps one too, but never
+ * one that is running or about to start ([tidalPolicy]).
  *
  * Lives in `:data:download` rather than `:core:data` because
  * [LosslessRetryWorker] is module-local here and `:data:download` →
@@ -63,13 +59,10 @@ import kotlinx.coroutines.flow.onEach
  * dispatcher / scope before collectors are wired up.
  */
 @Singleton
-@OptIn(FlowPreview::class)
 class LosslessRetryScheduler @Inject constructor(
     @ApplicationContext private val context: Context,
     losslessPrefs: LosslessSourcePreferences,
-    qobuzSource: QobuzSource,
     rateLimiter: AggregatorRateLimiter,
-    private val relayClient: LosslessRelayClient,
     private val quota: LosslessQuota,
     private val tidalAacResolver: TidalAacResolver,
 ) {
@@ -98,12 +91,14 @@ class LosslessRetryScheduler @Inject constructor(
         WorkManager.getInstance(context)
     }
 
+    /** Wall clock for the Tidal sweep's booking (WorkManager's own clock is the system's too); tests drive it. */
+    internal var nowMs: () -> Long = System::currentTimeMillis
+
     private val losslessPrefsRef = losslessPrefs
-    private val qobuzSourceRef = qobuzSource
     private val rateLimiterRef = rateLimiter
 
     /**
-     * Wire up the three reactive triggers on the current [scope].
+     * Wire up the reactive triggers on the current [scope].
      * `StashApplication` calls this once during `onCreate()`; tests
      * call it after overwriting the [scope] / [workManagerProvider]
      * seams so collectors run on the test scheduler.
@@ -114,44 +109,14 @@ class LosslessRetryScheduler @Inject constructor(
      * production builds; tests call it exactly once per test method.
      */
     fun start() {
-        // 1. Cookie value changes. distinctUntilChanged + drop(1) drop the
-        // initial DataStore replay so we don't enqueue at boot for no
-        // reason. debounce coalesces a programmatic clear-then-set
-        // sequence (rare in practice but cheap insurance) into one sweep.
-        losslessPrefsRef.captchaCookieValue
-            .distinctUntilChanged()
-            .drop(1)
-            .debounce(COOKIE_DEBOUNCE_MS)
-            .onEach { enqueue() }
-            .launchIn(scope)
-
-        // 2. lastKnownBadCookie transitions. drop(1) skips the StateFlow
-        // initial value; StateFlow already conflates equal consecutive
-        // values internally (no distinctUntilChanged needed — the operator
-        // is a deprecated no-op on StateFlow). Both null and non-null
-        // transitions matter:
-        //  - non-null → null: squid confirmed self-recovered.
-        //  - non-null → different non-null: a previously-rejected cookie
-        //    was replaced; the previously-deferred set may now resolve.
-        qobuzSourceRef.lastKnownBadCookie
-            .drop(1)
-            .onEach { enqueue() }
-            .launchIn(scope)
-
-        // 3. Circuit-breaker reset events. Already a SharedFlow with no
+        // 1. Circuit-breaker reset events. Already a SharedFlow with no
         // replay, fires only on transition (manual reset OR timeout-driven
         // self-reset detected via the wasCircuitBroken latch).
         rateLimiterRef.circuitResetEvents
             .onEach { enqueue() }
             .launchIn(scope)
 
-        // 4. The relay paced a download. KEEP: while a sweep is already waiting or
-        // running, it covers this track too.
-        relayClient.pacedEvents
-            .onEach { waitSec -> enqueue(initialDelaySec = waitSec) }
-            .launchIn(scope)
-
-        // 5. The day's lossless allowance ran out: one sweep just after the reset. KEEP on its
+        // 2. The day's lossless allowance ran out: one sweep just after the reset. KEEP on its
         // own name, so later answers the same day (each re-reports "spent") book nothing new
         // while that sweep waits; once it has run, the next spent answer books the next one.
         merge(
@@ -163,11 +128,11 @@ class LosslessRetryScheduler @Inject constructor(
         )
             .onEach { resetsAtSec ->
                 val waitSec = (resetsAtSec - quota.nowSec()).coerceAtLeast(0) + RESET_SLACK_SEC
-                enqueue(initialDelaySec = waitSec, name = RESET_WORK_NAME, atReset = true)
+                enqueue(initialDelayMs = waitSec * 1000L, name = RESET_WORK_NAME, atReset = true)
             }
             .launchIn(scope)
 
-        // 6. The Download quality changed: what was waiting waited under the old mode's rules
+        // 3. The Download quality changed: what was waiting waited under the old mode's rules
         // (no FLAC, or no AAC), so look again under the new one. Opus re-queues everything. Its
         // own name, so a sweep already waiting (paced, or booked for the reset) can't swallow it,
         // and REPLACE: a sweep booked for the previous mode is replaced by one for this mode.
@@ -177,59 +142,98 @@ class LosslessRetryScheduler @Inject constructor(
             .onEach { enqueue(name = MODE_WORK_NAME, policy = ExistingWorkPolicy.REPLACE) }
             .launchIn(scope)
 
-        // 7. Tidal was busy, paced or failing for a download that then waited (whatever the
-        // fallback): one sweep for when it should be free again. Its own name, KEEP: a sweep
-        // already booked for this covers every song that waited for it.
+        // 4. Tidal was busy, paced or failing for a download that then waited (whatever the
+        // fallback): a Tidal sweep for when it should be free again, which only re-queues the
+        // downloads that waited for Tidal. Its own name; a sweep already booked covers every song
+        // that waits before it starts, but one running or about to start does not ([tidalPolicy]).
         tidalAacResolver.retryEvents
             .onEach { atMs ->
-                val waitSec = ((atMs - System.currentTimeMillis()) / 1000).coerceAtLeast(0)
-                enqueue(initialDelaySec = waitSec, name = TIDAL_WORK_NAME)
+                val now = nowMs()
+                enqueue(
+                    initialDelayMs = (atMs - now).coerceAtLeast(0),
+                    name = TIDAL_WORK_NAME,
+                    tidalBusyOnly = true,
+                    policy = tidalPolicy(now),
+                )
             }
             .launchIn(scope)
     }
 
+    /**
+     * How a Tidal sweep is booked, from WorkManager's own record of [TIDAL_WORK_NAME].
+     *
+     * KEEP while a booked sweep has not started and won't for more than [TIDAL_KEEP_MARGIN_MS]: it
+     * re-queues every song waiting for Tidal when it starts, and the download that asked writes
+     * its row back as waiting well before then (its time is at least the resolver's 15 s out).
+     * A sweep BLOCKED behind a running one counts as ahead: it waits its own delay after that one.
+     *
+     * Otherwise APPEND_OR_REPLACE: a new sweep, after the current one if there is one. Under KEEP,
+     * a sweep that was RUNNING (or about to start) swallowed the booking: it had already read the
+     * waiting rows, so the song that asked was not among them, and nothing else brought it back.
+     * Each booking still waits for the time the resolver asked (never under its 15 s floor), and
+     * at most one sweep waits behind another, as the next booking sees it ahead and keeps it.
+     */
+    private fun tidalPolicy(now: Long): ExistingWorkPolicy {
+        val sweeps = try {
+            workManagerProvider().getWorkInfosForUniqueWork(TIDAL_WORK_NAME).get()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // Unreadable: booking behind whatever is there costs at most one extra sweep.
+            Log.w(TAG, "Tidal sweep state unreadable (${e.javaClass.simpleName}); booking after it")
+            return ExistingWorkPolicy.APPEND_OR_REPLACE
+        }
+        val oneAhead = sweeps.any {
+            it.state == WorkInfo.State.BLOCKED ||
+                (it.state == WorkInfo.State.ENQUEUED && it.nextScheduleTimeMillis - now > TIDAL_KEEP_MARGIN_MS)
+        }
+        return if (oneAhead) ExistingWorkPolicy.KEEP else ExistingWorkPolicy.APPEND_OR_REPLACE
+    }
+
     private fun enqueue(
-        initialDelaySec: Long = 0,
+        initialDelayMs: Long = 0,
         name: String = LosslessRetryWorker.UNIQUE_WORK_NAME,
         atReset: Boolean = false,
+        tidalBusyOnly: Boolean = false,
         policy: ExistingWorkPolicy = ExistingWorkPolicy.KEEP,
     ) {
         val request = OneTimeWorkRequestBuilder<LosslessRetryWorker>()
-            .setInitialDelay(initialDelaySec, TimeUnit.SECONDS)
+            .setInitialDelay(initialDelayMs, TimeUnit.MILLISECONDS)
             .apply {
                 if (atReset) {
                     setInputData(workDataOf(LosslessRetryWorker.KEY_AT_RESET to true))
-                    // Still spent when it runs (the relays' day not yet over): look again soon.
+                    // Still spent when it runs (the relay's day not yet over): look again soon.
                     setBackoffCriteria(BackoffPolicy.LINEAR, RESET_RETRY_BACKOFF_SEC, TimeUnit.SECONDS)
                 }
+                if (tidalBusyOnly) setInputData(workDataOf(LosslessRetryWorker.KEY_TIDAL_BUSY_ONLY to true))
             }
             .build()
         workManagerProvider().enqueueUniqueWork(name, policy, request)
     }
 
     internal companion object {
-        /**
-         * Debounce window for cookie pastes. Long enough to coalesce a
-         * programmatic clear-then-set sequence (most DataStore writes
-         * land within tens of ms of each other), short enough that the
-         * user doesn't notice a delay between pasting and the sweep
-         * firing.
-         */
-        const val COOKIE_DEBOUNCE_MS = 1_000L
-
-        /** The sweep after a Download quality change (see trigger 6). */
+        /** The sweep after a Download quality change (see trigger 3). */
         const val MODE_WORK_NAME = "lossless-retry-mode"
 
-        /** The sweep for when Tidal should be free again (see trigger 7). */
+        /** The sweep for when Tidal should be free again (see trigger 4). */
         const val TIDAL_WORK_NAME = "lossless-retry-tidal"
 
-        /** The reset sweep's unique work name (see trigger 5). */
+        /** The reset sweep's unique work name (see trigger 2). */
         const val RESET_WORK_NAME = "lossless-retry-reset"
 
-        /** Past the reset, so the relays' day has turned over on their clock too. */
+        /** Past the reset, so the relay's day has turned over on its clock too. */
         const val RESET_SLACK_SEC = 120L
 
         /** A reset sweep that found the day still spent retries after this (linear: 5, 10, 15 min, …). */
         const val RESET_RETRY_BACKOFF_SEC = 300L
+
+        /**
+         * A booked Tidal sweep due sooner than this may read the waiting rows before the download
+         * that just asked has written its own back (a few ms after asking), so a new one is booked
+         * behind it instead of keeping it ([tidalPolicy]). Well under the resolver's 15 s floor.
+         */
+        const val TIDAL_KEEP_MARGIN_MS = 5_000L
+
+        private const val TAG = "LosslessRetryScheduler"
     }
 }

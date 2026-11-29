@@ -62,7 +62,7 @@ class DesktopStartupRecovery @Inject constructor(
         // 2. Reset any IN_PROGRESS rows left over from a previous crash/exit
         //    BEFORE triggering the queue drain.
         runCatching {
-            val reset = downloadQueueDao.resetStaleInProgress()
+            val reset = downloadQueueDao.inProgressIds().sumOf { downloadQueueDao.releaseClaim(it) }
             if (reset > 0) {
                 Log.i(TAG, "Reset $reset stale IN_PROGRESS download row(s) -> PENDING")
             }

@@ -39,7 +39,6 @@ import com.stash.core.model.share.ShareLinks
 import com.stash.core.model.share.SharedTrack
 import com.stash.core.media.listen.ListenTogetherController
 import com.stash.core.media.listen.ListenTogetherState
-import com.stash.core.ui.components.ListenTogetherRole
 import com.stash.core.ui.components.LocalCreateTrackLink
 import com.stash.core.ui.components.LocalListenTogetherRole
 import com.stash.core.ui.theme.LocalUiScaleMax
@@ -48,7 +47,6 @@ import com.stash.data.download.files.LocalImportCoordinator
 import com.stash.feature.record.imports.RecordIntake
 import com.stash.feature.record.imports.RecordShareRouter
 import com.stash.data.download.lossless.quota.LosslessQuota
-import com.stash.data.download.lossless.squid.CaptchaExpiredNotifier
 import dagger.hilt.android.AndroidEntryPoint
 import com.stash.core.data.social.LikeCoordinator
 import com.stash.core.data.social.serviceName
@@ -75,13 +73,21 @@ class MainActivity : AppCompatActivity() {
         /** [pendingDeepLink] prefix for a Listen Together invite; the room code follows. */
         const val DEEP_LINK_LISTEN_PREFIX = "listen:"
 
+        /** A station's link (Sessions, `…/s/{id}`): opens the station's page. */
+        const val DEEP_LINK_STATION_PREFIX = "station:"
+
         /** [pendingDeepLink] prefix for a Link Stash on the web pairing link (`https://stashfm.app/link#1.…`); the link follows. */
         const val DEEP_LINK_WEB_LINK_PREFIX = "weblink:"
 
         /** [pendingDeepLink] for the update notification: open the update sheet. */
         const val DEEP_LINK_OPEN_UPDATE = "open_update"
+        /** [pendingDeepLink] for a download notification: open the Downloads screen. */
+        const val DEEP_LINK_OPEN_DOWNLOADS = "open_downloads"
         /** [pendingDeepLink] prefix for a shared Spotify / YouTube link (text shared to Stash); the link follows. */
         const val DEEP_LINK_MUSIC_LINK_PREFIX = "music_link:"
+
+        /** [pendingDeepLink] prefix for an add-on's manifest link shared to Stash (add-ons phase 4 §2.2); the link follows. */
+        const val DEEP_LINK_ADDON_LINK_PREFIX = "addon:"
 
         /** A pairing link is about 160 characters; anything far longer isn't one. */
         private const val MAX_WEB_LINK = 512
@@ -146,6 +152,10 @@ class MainActivity : AppCompatActivity() {
     /** The one-time duplicate cleanup's "Tidied N duplicate songs", shown once by [StashScaffold]. */
     @Inject
     lateinit var duplicateCleanupState: com.stash.core.data.library.duplicates.DuplicateCleanupState
+
+    /** The one-time check for clips' "Downloading N songs again", shown once by [StashScaffold]. */
+    @Inject
+    lateinit var existingClipCheckState: com.stash.data.download.clips.ExistingClipCheckState
 
     /**
      * What every song Share sheet's "Stash link" uses to make a short link (via [LocalCreateTrackLink]). Null on any
@@ -259,9 +269,9 @@ class MainActivity : AppCompatActivity() {
             }
 
             val together by listenTogether.state.collectAsState()
-            val role = (together as? ListenTogetherState.InRoom)
-                ?.let { if (it.isHost) ListenTogetherRole.HOST else ListenTogetherRole.LISTENER }
-                ?: ListenTogetherRole.NONE
+            val room = together as? ListenTogetherState.InRoom
+            val role = listenTogetherRole(room)
+            val hostName = room?.let { r -> r.members.firstOrNull { it.id == r.hostId }?.name ?: r.hostId?.let { r.names[it] } }
             // Session notices ("Suggested to the host", …) toast on whichever screen is showing.
             val lifecycleOwner = LocalLifecycleOwner.current
             val context = LocalContext.current
@@ -299,6 +309,7 @@ class MainActivity : AppCompatActivity() {
                     com.stash.core.ui.ambient.LocalBatterySaverOn provides batterySaverOn,
                     LocalUiScaleMax provides UiScale.maxFor(unscaledSmallestWidthDp),
                     LocalListenTogetherRole provides role,
+                    com.stash.core.ui.components.LocalListenTogetherHostName provides hostName,
                     LocalCreateTrackLink provides createTrackLink,
                 ) {
                     StashScaffold(
@@ -308,6 +319,8 @@ class MainActivity : AppCompatActivity() {
                         losslessNotices = losslessQuota.noticeEvents,
                         tidyNotices = duplicateCleanupState.pendingNotice,
                         onTidyNoticeShown = duplicateCleanupState::noticeShown,
+                        clipNotices = existingClipCheckState.pendingNotice,
+                        onClipNoticeShown = existingClipCheckState::noticeShown,
                     )
                 }
             }
@@ -360,9 +373,9 @@ class MainActivity : AppCompatActivity() {
     }
 
     /**
-     * Reads [CaptchaExpiredNotifier.INTENT_EXTRA_NAV_TARGET] from the
-     * launch intent and stashes it for Compose to consume on the next
-     * frame. No-op when the extra is absent (the normal launcher case).
+     * Reads a deep-link target (the media notification, a shared link, the
+     * update notification) from the launch intent and stashes it for Compose
+     * to consume on the next frame. No-op for the normal launcher case.
      */
     private fun handleDeepLinkIntent(intent: Intent?) {
         if (intent == null) return
@@ -402,6 +415,10 @@ class MainActivity : AppCompatActivity() {
                     pendingDeepLink.value = DEEP_LINK_LISTEN_PREFIX + parsed.code
                     true
                 }
+                is ShareLinks.Parsed.Station -> {
+                    pendingDeepLink.value = DEEP_LINK_STATION_PREFIX + parsed.id
+                    true
+                }
                 null -> false
             }
             if (handled) { intent.data = null; return } // don't reprocess on config change
@@ -411,22 +428,13 @@ class MainActivity : AppCompatActivity() {
         if (intent.getBooleanExtra(UpdateCheckWorker.EXTRA_OPEN_UPDATE, false)) {
             pendingDeepLink.value = DEEP_LINK_OPEN_UPDATE
             intent.removeExtra(UpdateCheckWorker.EXTRA_OPEN_UPDATE)
-            return
         }
 
-        val target = intent.getStringExtra(CaptchaExpiredNotifier.INTENT_EXTRA_NAV_TARGET)
-            ?: return
-        // Only the one target Stash's own notification sends. This activity is
-        // exported, so any app can set the extra: passed through as-is, a
-        // "weblink:"/"listen:"/"shared_track:" value skipped every check the VIEW
-        // path above applies (the feature switch, the link prefix, the length
-        // cap, the room-code shape) on its way to the confirm screens.
-        if (target == CaptchaExpiredNotifier.DEEP_LINK_TARGET) pendingDeepLink.value = target
-        // Clear the extra so a config change doesn't re-trigger the
-        // navigate. setIntent() above already replaces the activity's
-        // intent reference; this just guards against the same Intent
-        // instance being processed twice.
-        intent.removeExtra(CaptchaExpiredNotifier.INTENT_EXTRA_NAV_TARGET)
+        // A download notification (progress, out of space, slowed down, the sync summary): Downloads.
+        if (intent.getBooleanExtra(com.stash.core.data.sync.SyncNotificationManager.EXTRA_OPEN_DOWNLOADS, false)) {
+            pendingDeepLink.value = DEEP_LINK_OPEN_DOWNLOADS
+            intent.removeExtra(com.stash.core.data.sync.SyncNotificationManager.EXTRA_OPEN_DOWNLOADS)
+        }
     }
 
     /**
@@ -438,9 +446,15 @@ class MainActivity : AppCompatActivity() {
         if (intent == null) return
         // A link shared as text from Spotify or YouTube ("Share → Stash"): its preview, to add it to the library.
         if (intent.action == Intent.ACTION_SEND && intent.type?.startsWith("text/") == true) {
-            val link = MusicLinks.findUrl(intent.getStringExtra(Intent.EXTRA_TEXT))
+            val text = intent.getStringExtra(Intent.EXTRA_TEXT)
+            val link = MusicLinks.findUrl(text)
+            // Not music: an add-on's manifest link opens Add from a link at its preview (add-ons phase 4
+            // §2.2). Any other text keeps the "not music" toast, so a share never quietly turns into an add-on.
+            val addon = if (link == null) com.stash.data.download.lossless.addon.AddonLinkDetector.find(text) else null
             if (link != null) {
                 pendingDeepLink.value = DEEP_LINK_MUSIC_LINK_PREFIX + link
+            } else if (addon != null) {
+                pendingDeepLink.value = DEEP_LINK_ADDON_LINK_PREFIX + addon
             } else {
                 Toast.makeText(this, LinkImporter.NOT_MUSIC, Toast.LENGTH_LONG).show()
             }

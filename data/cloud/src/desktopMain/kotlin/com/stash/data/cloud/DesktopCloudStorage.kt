@@ -209,10 +209,20 @@ class DesktopCloudUploadSettings @Inject constructor(
     private val file: File by lazy { File(appPaths.filesDir, "cloud_gdrive_uploads.properties") }
     private val lock = Any()
     private val backup by lazy { MutableStateFlow(loadProps().getProperty(KEY_BACKUP)?.toLongOrNull()?.takeIf { it > 0 }) }
-    private val full by lazy { MutableStateFlow(loadProps().getProperty(KEY_FULL)?.toBooleanStrictOrNull() ?: false) }
+    private val save by lazy { MutableStateFlow(loadProps().getProperty(KEY_SAVE)?.toLongOrNull()?.takeIf { it > 0 }) }
+    private val full by lazy {
+        MutableStateFlow(
+            loadProps().getProperty(KEY_FULL_ACCOUNTS)
+                ?.split(",")
+                ?.mapNotNull { it.trim().toLongOrNull() }
+                ?.toSet()
+                .orEmpty(),
+        )
+    }
 
     override val backupAccountId: StateFlow<Long?> get() = backup.asStateFlow()
-    override val driveFull: StateFlow<Boolean> get() = full.asStateFlow()
+    override val saveAccountId: StateFlow<Long?> get() = save.asStateFlow()
+    override val fullAccounts: StateFlow<Set<Long>> get() = full.asStateFlow()
 
     override suspend fun setBackupAccount(accountId: Long?) = withContext(Dispatchers.IO) {
         synchronized(lock) {
@@ -223,12 +233,22 @@ class DesktopCloudUploadSettings @Inject constructor(
         }
     }
 
-    override suspend fun setDriveFull(full: Boolean) = withContext(Dispatchers.IO) {
+    override suspend fun setSaveAccount(accountId: Long?) = withContext(Dispatchers.IO) {
         synchronized(lock) {
             val props = loadProps()
-            props.setProperty(KEY_FULL, full.toString())
+            if (accountId == null) props.remove(KEY_SAVE) else props.setProperty(KEY_SAVE, accountId.toString())
             saveProps(props)
-            this@DesktopCloudUploadSettings.full.value = full
+            save.value = accountId
+        }
+    }
+
+    override suspend fun setDriveFull(accountId: Long, full: Boolean) = withContext(Dispatchers.IO) {
+        synchronized(lock) {
+            val props = loadProps()
+            val next = if (full) this@DesktopCloudUploadSettings.full.value + accountId else this@DesktopCloudUploadSettings.full.value - accountId
+            if (next.isEmpty()) props.remove(KEY_FULL_ACCOUNTS) else props.setProperty(KEY_FULL_ACCOUNTS, next.joinToString(","))
+            saveProps(props)
+            this@DesktopCloudUploadSettings.full.value = next
         }
     }
 
@@ -289,7 +309,8 @@ class DesktopCloudUploadSettings @Inject constructor(
 
     private companion object {
         const val KEY_BACKUP = "backup_account"
-        const val KEY_FULL = "drive_full"
+        const val KEY_SAVE = "save_account"
+        const val KEY_FULL_ACCOUNTS = "drive_full_accounts"
         const val FOLDER_PREFIX = "folder:"
     }
 }
@@ -397,41 +418,22 @@ class DesktopCloudUploadRunner @Inject constructor(
 
     override suspend fun kick() {
         if (!config.isEnabled(CloudProvider.GOOGLE_DRIVE)) return
-        if (settings.driveFull.value) return
         if (job?.isActive == true) return
         job = scope.launch {
             _running.value = true
             try {
-                while (isActive) {
-                    val row = dao.nextQueuedUpload() ?: break
-                    try {
-                        when (val r = uploader.upload(row)) {
-                            is UploadResult.Saved -> dao.finishUpload(row.trackId, CloudUploadState.DONE.name, r.fileId, null, System.currentTimeMillis())
-                            is UploadResult.Skipped -> dao.finishUpload(row.trackId, CloudUploadState.SKIPPED.name, null, r.reason, System.currentTimeMillis())
-                        }
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: DriveFullException) {
-                        settings.setDriveFull(true)
-                        break
-                    } catch (e: CloudAuthRequiredException) {
-                        break
-                    } catch (e: LocalFileException) {
-                        dao.failUploadAttempt(row.trackId, "Couldn't read this song's file.", MAX_ATTEMPTS, System.currentTimeMillis())
-                    } catch (e: CloudApiException) {
-                        dao.failUploadAttempt(row.trackId, "Upload failed (HTTP ${e.status}).", MAX_ATTEMPTS, System.currentTimeMillis())
-                    } catch (e: IOException) {
-                        Log.w(TAG, "upload interrupted: ${e.javaClass.simpleName}")
-                        break
-                    }
-                }
+                com.stash.data.cloud.upload.CloudUploadRun(
+                    dao = dao,
+                    settings = settings,
+                    upload = { row, onProgress -> uploader.upload(row, onProgress) },
+                ).run()
             } finally {
                 _running.value = false
             }
         }
     }
 
-    override fun cancel() {
+    override suspend fun cancel() {
         job?.cancel()
         job = null
         _running.value = false

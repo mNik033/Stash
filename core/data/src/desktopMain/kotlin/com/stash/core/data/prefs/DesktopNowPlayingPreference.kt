@@ -51,6 +51,10 @@ class DesktopNowPlayingPreference @Inject constructor(
         dataStore.edit { it[fullArtKey] = on }
     }
 
+    override suspend fun toggleFullArt() {
+        dataStore.edit { it[fullArtKey] = !(it[fullArtKey] ?: true) }
+    }
+
     private val titleAlignKey = stringPreferencesKey("title_align")
     override val titleAlign: Flow<NpTitleAlign> = dataStore.data.map { prefs ->
         prefs[titleAlignKey]?.let { name -> NpTitleAlign.entries.firstOrNull { it.name == name } }

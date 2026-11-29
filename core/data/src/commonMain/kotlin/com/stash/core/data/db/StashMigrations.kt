@@ -1308,7 +1308,7 @@ object StashMigrations {
         }
 
         /**
-         * v55 -> v56 adds `tidal_match_cache` ([com.stash.core.data.db.entity.TidalMatchEntity]):
+         * v55 -> v56 adds `tidal_match_cache` (since v80 `addon_refs`, [MIGRATION_79_80]):
          * what the shared Tidal relay answered per song, so plays, syncs and upgrade sweeps stop
          * re-asking it. A new, empty table; no existing row changes.
          */
@@ -1825,6 +1825,76 @@ object StashMigrations {
             }
         }
 
+        /**
+         * v78 -> v79: more than one Spotify account, foundation (plan 2026-11-04 §2.1, §2.3).
+         * Additive only, nothing backfilled:
+         *  - `playlists.spotify_account` and `remote_playlist_snapshots.spotify_account`, nullable:
+         *    which Spotify account owns a row / fetched a snapshot. NULL is the main account, so
+         *    every existing row stays the main's, exactly today's behaviour.
+         *  - `spotify_accounts`: the EXTRA accounts (the main has no row), empty; one account per
+         *    Spotify user id. Their sign-ins live in the encrypted token store, never here.
+         */
+        val MIGRATION_78_79 = object : StashMigration(78, 79) {
+            override fun migrateDb(db: SQLiteConnection) {
+                db.execSQL("ALTER TABLE `playlists` ADD COLUMN `spotify_account` TEXT")
+                db.execSQL("ALTER TABLE `remote_playlist_snapshots` ADD COLUMN `spotify_account` TEXT")
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `spotify_accounts` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                        "`user_id` TEXT NOT NULL, `label` TEXT NOT NULL, `added_at` INTEGER NOT NULL, " +
+                        "`sync_playlists` INTEGER NOT NULL DEFAULT 1, `sync_liked` INTEGER NOT NULL DEFAULT 1, " +
+                        "`sync_albums` INTEGER NOT NULL DEFAULT 1, `sync_mixes` INTEGER NOT NULL DEFAULT 0, " +
+                        "`signed_out_at` INTEGER)",
+                )
+                db.execSQL(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS `index_spotify_accounts_user_id` ON `spotify_accounts` (`user_id`)",
+                )
+            }
+        }
+
+        /**
+         * v79 -> v80: add-ons phase 2 (plan 2026-11-09 §5.2). `tidal_match_cache` becomes `addon_refs`,
+         * one table of add-on answers keyed by (add-on id, song key), which the Tidal rung's two wires
+         * (the legacy relay and the v1 add-on) share. Every row carries over unchanged under the add-on
+         * id `tidal`: the `td:<n>` ids, the `aaconly|` miss stamps, the backdated short misses and
+         * every timestamp, so a song matched before plays without a new search. The columns mirror
+         * [MIGRATION_55_56]'s, renamed (`key` -> `song_key`, `tidal_id` -> `remote_id`,
+         * `searched_at` -> `resolved_at`). One way: a rollback is by config, never by reinstalling
+         * an older build over v80.
+         */
+        val MIGRATION_79_80 = object : StashMigration(79, 80) {
+            override fun migrateDb(db: SQLiteConnection) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `addon_refs` (" +
+                        "`addon_id` TEXT NOT NULL, `song_key` TEXT NOT NULL, `remote_id` TEXT, " +
+                        "`title` TEXT NOT NULL, `artist` TEXT NOT NULL, `artwork` TEXT, `confidence` REAL NOT NULL, " +
+                        "`resolved_at` INTEGER NOT NULL, `lossless_miss_at` INTEGER, `aac_miss_at` INTEGER, " +
+                        "PRIMARY KEY(`addon_id`, `song_key`))",
+                )
+                if (db.hasTable("tidal_match_cache")) {
+                    db.execSQL(
+                        "INSERT OR IGNORE INTO `addon_refs` (`addon_id`, `song_key`, `remote_id`, `title`, `artist`, " +
+                            "`artwork`, `confidence`, `resolved_at`, `lossless_miss_at`, `aac_miss_at`) " +
+                            "SELECT 'tidal', `key`, `tidal_id`, `title`, `artist`, `artwork`, `confidence`, " +
+                            "`searched_at`, `lossless_miss_at`, `aac_miss_at` FROM `tidal_match_cache`",
+                    )
+                    db.execSQL("DROP TABLE `tidal_match_cache`")
+                }
+            }
+        }
+
+        /**
+         * v80 -> v81: true tuning (spec 2026-11-21). Three columns on `tracks` for each recording's own tuning:
+         * its offset from the 440 grid in cents, how sure that reading is, and when it was taken. All NULL to
+         * start with, which is "not measured yet": the backfill worker fills them in. Nothing existing changes.
+         */
+        val MIGRATION_80_81 = object : StashMigration(80, 81) {
+            override fun migrateDb(db: SQLiteConnection) {
+                db.execSQL("ALTER TABLE tracks ADD COLUMN tuning_cents REAL")
+                db.execSQL("ALTER TABLE tracks ADD COLUMN tuning_confidence REAL")
+                db.execSQL("ALTER TABLE tracks ADD COLUMN tuning_measured_at INTEGER")
+            }
+        }
+
         /** Edit order tables start empty, so existing playlists retain their native order. */
         val MIGRATION_73_74 = object : StashMigration(73, 74) {
             override fun migrateDb(db: SQLiteConnection) {
@@ -1881,6 +1951,13 @@ object StashMigrations {
                     "`aac_miss_at` INTEGER, PRIMARY KEY(`key`))",
             )
         }
+
+        /** True when [table] exists. */
+        private fun SQLiteConnection.hasTable(table: String): Boolean =
+            prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").use { stmt ->
+                stmt.bindText(1, table)
+                stmt.step()
+            }
 
         /** True when [table] has a column named [column] (false when the table doesn't exist). */
         private fun SQLiteConnection.hasColumn(table: String, column: String): Boolean =
@@ -1992,6 +2069,9 @@ object StashMigrations {
                 MIGRATION_75_76,
                 MIGRATION_76_77,
                 MIGRATION_77_78,
+                MIGRATION_78_79,
+                MIGRATION_79_80,
+                MIGRATION_80_81,
             )
         }
 }

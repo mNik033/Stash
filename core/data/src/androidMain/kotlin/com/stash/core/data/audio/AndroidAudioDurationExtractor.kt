@@ -40,6 +40,40 @@ class AndroidAudioDurationExtractor @Inject constructor(
         }
     }
 
+    override fun extractFramesMs(filePath: String): Long? {
+        if (filePath.startsWith("content://")) return null
+        val file = java.io.File(filePath)
+        if (!file.isFile) return null
+        if (FlacAudioEnd.isFlac(file)) return FlacAudioEnd.read(file)?.framesMs
+        return lastPacketMs(filePath)
+    }
+
+    private fun lastPacketMs(filePath: String): Long? {
+        val extractor = MediaExtractor()
+        return try {
+            extractor.setDataSource(filePath)
+            val track = (0 until extractor.trackCount).firstOrNull {
+                extractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true
+            } ?: return null
+            if (extractor.getTrackFormat(track).getString(MediaFormat.KEY_MIME) == MediaFormat.MIMETYPE_AUDIO_RAW) return null
+            extractor.selectTrack(track)
+            var lastUs = -1L
+            var packets = 0
+            while (packets++ < 2_000_000) {
+                val us = extractor.sampleTime
+                if (us < 0) break
+                if (us > lastUs) lastUs = us
+                if (!extractor.advance()) break
+            }
+            lastUs.takeIf { it >= 0 }?.let { it / 1_000L }
+        } catch (e: Exception) {
+            Log.w(TAG, "lastPacketMs failed for $filePath: ${e.javaClass.simpleName}")
+            null
+        } finally {
+            runCatching { extractor.release() }
+        }
+    }
+
     override fun extract(filePath: String): AudioMetadata? {
         val retriever = MediaMetadataRetriever()
         return try {

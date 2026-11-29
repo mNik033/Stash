@@ -36,3 +36,17 @@ internal actual fun SoundCloudMark() {
         modifier = androidx.compose.ui.Modifier.size(34.dp),
     )
 }
+
+@Composable
+internal actual fun formatShortTime(timestampMs: Long): String {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    return android.text.format.DateFormat.getTimeFormat(context).format(java.util.Date(timestampMs))
+}
+
+@Composable
+internal actual fun resolvePhaseLabel(item: DownloadManagementItem): String =
+    if (item.phaseLabelRes != 0) androidx.compose.ui.res.stringResource(item.phaseLabelRes) else item.phaseLabel
+
+@Composable
+internal actual fun resolveWaitingLabel(state: DownloadManagementUiState): String =
+    androidx.compose.ui.res.stringResource(state.waitingLabelRes())

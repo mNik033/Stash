@@ -480,7 +480,7 @@ class DesktopMusicRepository @Inject constructor(
         }
         return moved + entries.size
     }
-    override suspend fun queueKeptPlaylists(manualSync: Boolean): Int {
+    override suspend fun queueKeptPlaylists(manualSync: Boolean, runningSync: Long?): Int {
         runCatching { downloadQueueDao.cancelLeftoverDiscoveryDownloads() }
         val playlistIds = playlistDao.getKeepOfflinePlaylistIds()
         var total = 0
@@ -491,6 +491,34 @@ class DesktopMusicRepository @Inject constructor(
             downloadQueueTrigger.triggerDrain()
         }
         return total
+    }
+
+    override suspend fun countSongsToQueue(playlistId: Long): Int {
+        val tracks = trackDao.getByPlaylist(playlistId, includeStreamable = true).first()
+        return tracks.count { entity ->
+            !entity.isDownloaded && !entity.matchDismissed && !entity.soundCloudPreview &&
+                !downloadQueueDao.hasRowToLeaveAlone(entity.id)
+        }
+    }
+
+    override suspend fun keepUnlistedInYourDownloads(trackIds: List<Long>): Int {
+        val unlisted = trackIds.distinct().chunked(500).flatMap { trackDao.idsInNoPlaylistRaw(it) }
+        if (unlisted.isNotEmpty()) {
+            val mixId = ensureDownloadsMixSeeded()
+            for (id in unlisted) {
+                runCatching {
+                    playlistDao.insertCrossRef(
+                        com.stash.core.data.db.entity.PlaylistTrackCrossRef(
+                            playlistId = mixId,
+                            trackId = id,
+                            position = 0,
+                        ),
+                    )
+                }
+            }
+            playlistDao.updateTrackCount(mixId, trackDao.countByPlaylist(mixId, includeStreamable = true))
+        }
+        return unlisted.size
     }
     override suspend fun resumeWaitingDownloads(tap: Boolean) {
         runCatching {
@@ -506,12 +534,13 @@ class DesktopMusicRepository @Inject constructor(
         }
     }
 
-    override suspend fun setPlaylistDownload(playlistId: Long, on: Boolean) {
+    override suspend fun setPlaylistDownload(playlistId: Long, on: Boolean): Int {
         playlistDao.setKeepOffline(playlistId, on)
-        if (on) {
+        return if (on) {
             queueDownloadsForPlaylist(playlistId, background = false)
         } else {
             downloadQueueDao.cancelWaitingForPlaylist(playlistId)
+            0
         }
     }
 

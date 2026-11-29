@@ -446,11 +446,11 @@ private fun CloudSection(cloud: YourStashCloud, onOpenCloud: () -> Unit) {
                 val provider = row.account.provider
                 SettingsNavRow(
                     title = provider.displayName,
-                    subtitle = if (row.signedIn) {
-                        row.account.email ?: row.account.displayName
-                    } else {
-                        stringResource(R.string.settings_your_stash_cloud_signed_out)
-                    },
+                    subtitle = cloudRowSubtitle(
+                        row,
+                        several = cloud.accounts.count { it.account.provider == provider } > 1,
+                        signedOut = stringResource(R.string.settings_your_stash_cloud_signed_out),
+                    ),
                     leadingContent = {
                         Icon(
                             imageVector = ImageVector.vectorResource(logoOf(provider)),
@@ -607,7 +607,12 @@ private fun PairingPanel(state: PairingState, onLink: () -> Unit, onClose: () ->
                         buildAnnotatedString {
                             append(stringResource(R.string.settings_web_link_confirm_body_before_code))
                             withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append(PairingSession.spaced(state.code)) }
-                            append(stringResource(R.string.settings_web_link_confirm_body_after_code))
+                            append(
+                                stringResource(
+                                    if (state.computer) R.string.settings_web_link_confirm_body_after_code_computer
+                                    else R.string.settings_web_link_confirm_body_after_code,
+                                ),
+                            )
                         },
                         style = MaterialTheme.typography.bodyMedium,
                     )
@@ -642,7 +647,10 @@ private fun PairingPanel(state: PairingState, onLink: () -> Unit, onClose: () ->
                 }
                 is PairingState.Linked -> {
                     Text(stringResource(R.string.settings_web_link_linked_to, state.browserName), style = MaterialTheme.typography.titleMedium)
-                    Text(stringResource(R.string.settings_web_link_linked_desc), style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        stringResource(if (state.computer) R.string.settings_web_link_linked_desc_computer else R.string.settings_web_link_linked_desc),
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
                     Button(onClick = onClose) { Text(stringResource(R.string.settings_done)) }
                 }
                 is PairingState.Failed -> {
