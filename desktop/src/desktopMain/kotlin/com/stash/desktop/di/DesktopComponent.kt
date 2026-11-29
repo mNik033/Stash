@@ -97,6 +97,8 @@ interface DesktopComponent {
     fun downloadQueueProcessor(): DesktopDownloadQueueProcessor
     fun startupRecovery(): com.stash.desktop.DesktopStartupRecovery
     fun streamingPreference(): com.stash.core.data.prefs.StreamingPreference
+    fun themePreference(): com.stash.core.data.prefs.ThemePreference
+    fun albumColorSource(): com.stash.desktop.ui.DesktopAlbumColorSource
     fun qualityPreference(): com.stash.core.data.prefs.QualityPreference
     fun qbdlxCredentialStore(): com.stash.data.download.lossless.qbdlx.QbdlxCredentialStore
     fun qobuzAccountConnector(): com.stash.data.download.lossless.qbdlx.QobuzAccountConnector

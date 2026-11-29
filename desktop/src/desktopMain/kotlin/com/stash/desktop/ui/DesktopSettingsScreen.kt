@@ -4,7 +4,10 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -13,15 +16,16 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Audiotrack
+import androidx.compose.material.icons.filled.BrightnessAuto
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CleaningServices
 import androidx.compose.material.icons.filled.Cloud
-import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Download
@@ -29,12 +33,9 @@ import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Palette
-import androidx.compose.material.icons.filled.VpnKey
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -62,40 +63,41 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.stash.core.auth.model.AuthService
 import com.stash.core.auth.model.AuthState
+import com.stash.core.model.AlbumColourMode
 import com.stash.core.model.DownloadMode
 import com.stash.core.model.QualityTier
-import com.stash.core.ui.theme.StashCyan
-import com.stash.core.ui.theme.StashPurple
+import com.stash.core.model.ThemeMode
+import com.stash.core.ui.ambient.LocalAlbumChrome
+import com.stash.core.ui.theme.StashTheme
 import com.stash.data.download.lossless.RoutingState
 import com.stash.data.download.lossless.qbdlx.QobuzLoginResult
 import com.stash.desktop.di.DesktopComponent
 import kotlinx.coroutines.launch
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun DesktopSettingsScreen(
     component: DesktopComponent,
     modifier: Modifier = Modifier,
-    isDarkTheme: Boolean = true,
-    isAmoledTheme: Boolean = false,
-    onThemeChanged: (dark: Boolean, amoled: Boolean) -> Unit = { _, _ -> },
 ) {
     val scope = rememberCoroutineScope()
     val scrollState = rememberScrollState()
+    val chrome = LocalAlbumChrome.current
+    val extendedColors = StashTheme.extendedColors
 
-    val appPaths = component.appPaths()
-    val platformInfo = component.platformInfo()
-    val tokenManager = component.tokenManager()
-    val streamingPreference = component.streamingPreference()
-    val qualityPreference = component.qualityPreference()
-    val qbdlxCredentialStore = component.qbdlxCredentialStore()
-    val qobuzAccountConnector = component.qobuzAccountConnector()
-    val losslessSourcePreferences = component.losslessSourcePreferences()
-    val losslessAvailability = component.losslessAvailability()
-    val losslessConfigFetcher = component.losslessConfigFetcher()
-    val syncViewModel = component.syncViewModel()
+    val appPaths = remember(component) { component.appPaths() }
+    val platformInfo = remember(component) { component.platformInfo() }
+    val tokenManager = remember(component) { component.tokenManager() }
+    val streamingPreference = remember(component) { component.streamingPreference() }
+    val themePreference = remember(component) { component.themePreference() }
+    val qualityPreference = remember(component) { component.qualityPreference() }
+    val qobuzAccountConnector = remember(component) { component.qobuzAccountConnector() }
+    val losslessSourcePreferences = remember(component) { component.losslessSourcePreferences() }
+    val losslessAvailability = remember(component) { component.losslessAvailability() }
+    val losslessConfigFetcher = remember(component) { component.losslessConfigFetcher() }
+    val syncViewModel = remember(component) { component.syncViewModel() }
 
     val mpvStatusMessage = if (component.mpvPlaybackEngine().isNativeEngineAvailable) {
         "libmpv initialized and active"
@@ -112,6 +114,9 @@ fun DesktopSettingsScreen(
 
     // Reactive states
     val isStreamingEnabled by streamingPreference.enabled.collectAsState(initial = true)
+    val themeMode by themePreference.themeMode.collectAsState(initial = ThemeMode.DARK)
+    val amoledDark by themePreference.amoledDark.collectAsState(initial = true)
+    val albumColours by themePreference.albumColours.collectAsState(initial = AlbumColourMode.FOLLOW_SONG)
     val isLosslessStreamingEnabled by losslessSourcePreferences.enabled.collectAsState(initial = true)
     val currentQualityTier by qualityPreference.qualityTier.collectAsState(initial = QualityTier.MAX)
     val currentDownloadMode by losslessSourcePreferences.downloadMode.collectAsState(initial = DownloadMode.LOSSLESS)
@@ -131,430 +136,433 @@ fun DesktopSettingsScreen(
         qobuzConnectedEmail = qobuzAccountConnector.connectedEmail()
     }
 
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .padding(horizontal = 40.dp, vertical = 28.dp)
-            .verticalScroll(scrollState),
+    BoxWithConstraints(
+        modifier = modifier.fillMaxSize(),
+        contentAlignment = Alignment.TopCenter,
     ) {
-        Text(
-            text = "Settings",
-            fontSize = 32.sp,
-            fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.onBackground,
-        )
-        Spacer(modifier = Modifier.height(4.dp))
-        Text(
-            text = "Playback mode, audio quality, streaming credentials, and system settings",
-            fontSize = 14.sp,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Spacer(modifier = Modifier.height(28.dp))
+        val isCompact = maxWidth < 660.dp
+        val horizontalPadding = if (isCompact) 16.dp else 36.dp
 
-        // ── 1. Playback & Library Mode (Streaming vs Download) ────────────
-        SettingsSectionHeader(title = "Playback & Library Mode", icon = Icons.Default.MusicNote)
-        SettingsGroupContainer {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(16.dp),
-            ) {
-                ModeCard(
-                    title = "Streaming Mode (Online)",
-                    subtitle = "Stream entire library on-demand. Requires active internet connection.",
-                    icon = Icons.Default.Cloud,
-                    isSelected = isStreamingEnabled,
-                    onClick = { syncViewModel.setStreamingEnabled(true) },
-                    modifier = Modifier.weight(1f),
-                )
-                ModeCard(
-                    title = "Download Mode (Offline)",
-                    subtitle = "Play saved music locally from disk. Hides un-downloaded tracks from library.",
-                    icon = Icons.Default.Download,
-                    isSelected = !isStreamingEnabled,
-                    onClick = { syncViewModel.setStreamingEnabled(false) },
-                    modifier = Modifier.weight(1f),
-                )
-            }
-        }
-        Spacer(modifier = Modifier.height(24.dp))
-
-        // ── 2. Audio & Download Quality ────────────────────────────────────
-        SettingsSectionHeader(title = "Audio & Download Quality", icon = Icons.Default.Audiotrack)
-        SettingsGroupContainer {
+        Column(
+            modifier = Modifier
+                .widthIn(max = 920.dp)
+                .fillMaxSize()
+                .verticalScroll(scrollState)
+                .padding(horizontal = horizontalPadding, vertical = 24.dp),
+        ) {
             Text(
-                text = "Audio Quality Tier",
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Medium,
-                color = MaterialTheme.colorScheme.onSurface,
+                text = "Settings",
+                style = MaterialTheme.typography.headlineLarge,
+                color = MaterialTheme.colorScheme.onBackground,
             )
-            Spacer(modifier = Modifier.height(2.dp))
+            Spacer(modifier = Modifier.height(4.dp))
             Text(
-                text = "Governs maximum bitrates for downloads and stream resolution",
-                fontSize = 12.sp,
+                text = "Playback mode, audio quality, streaming credentials, and appearance",
+                style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            Spacer(modifier = Modifier.height(10.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                QualityTier.entries.forEach { tier ->
-                    FilterChip(
-                        selected = currentQualityTier == tier,
-                        onClick = { scope.launch { qualityPreference.setQualityTier(tier) } },
-                        label = { Text("${tier.label} (${tier.bitrateKbps}k)") },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                            selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                            containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                            labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                        ),
-                    )
-                }
-            }
+            Spacer(modifier = Modifier.height(24.dp))
 
-            SettingsDivider()
-
-            Text(
-                text = "Download Mode Target",
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Medium,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-            Spacer(modifier = Modifier.height(2.dp))
-            Text(
-                text = "What downloads save to local storage: lossless FLAC or high-bitrate lossy",
-                fontSize = 12.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Spacer(modifier = Modifier.height(10.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                DownloadMode.entries.forEach { mode ->
-                    val label = when (mode) {
-                        DownloadMode.LOSSLESS -> "Lossless (FLAC)"
-                        DownloadMode.AAC -> "Tidal AAC (320k)"
-                        DownloadMode.OPUS -> "YouTube (Opus)"
-                    }
-                    FilterChip(
-                        selected = currentDownloadMode == mode,
-                        onClick = { scope.launch { losslessSourcePreferences.setDownloadMode(mode) } },
-                        label = { Text(label) },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                            selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                            containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                            labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                        ),
-                    )
-                }
-            }
-
-            SettingsDivider()
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Lossless FLAC Streaming",
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Text(
-                        text = "Prioritize studio-quality 16-bit/24-bit FLAC from Qobuz & Tidal when streaming online",
-                        fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Switch(
-                    checked = isLosslessStreamingEnabled,
-                    onCheckedChange = { scope.launch { losslessSourcePreferences.setEnabled(it) } },
-                    colors = SwitchDefaults.colors(
-                        checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
-                        checkedTrackColor = MaterialTheme.colorScheme.primary,
-                    ),
-                )
-            }
-
-            SettingsDivider()
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Lossy Fallback when FLAC Unavailable",
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Text(
-                        text = "Falls back to 320kbps lossy audio if the song cannot be found on Qobuz/Tidal",
-                        fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Switch(
-                    checked = youtubeFallback,
-                    onCheckedChange = { scope.launch { losslessSourcePreferences.setYoutubeFallbackEnabled(it) } },
-                    colors = SwitchDefaults.colors(
-                        checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
-                        checkedTrackColor = MaterialTheme.colorScheme.primary,
-                    ),
-                )
-            }
-
-            if (routingRows.isNotEmpty()) {
-                SettingsDivider()
-                Text(
-                    text = "Active Lossless Routing Status",
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    routingRows.forEach { row ->
-                        val isActive = row.state != RoutingState.NOT_CONFIGURED
-                        Row(
+            // ── 1. Playback & Library Mode (Streaming vs Download) ────────────
+            SettingsSectionHeader(title = "Playback & Library Mode", icon = Icons.Default.MusicNote)
+            SettingsGroupContainer {
+                if (isCompact) {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        ModeCard(
+                            title = "Streaming Mode (Online)",
+                            subtitle = "Stream entire library on-demand. Requires active internet connection.",
+                            icon = Icons.Default.Cloud,
+                            isSelected = isStreamingEnabled,
+                            onClick = { syncViewModel.setStreamingEnabled(true) },
                             modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(8.dp)
-                                        .background(
-                                            if (isActive) Color(0xFF10B981) else MaterialTheme.colorScheme.outline,
-                                            shape = RoundedCornerShape(4.dp),
-                                        ),
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(
-                                    text = row.label,
-                                    fontSize = 13.sp,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                )
-                            }
-                            Text(
-                                text = row.detail,
-                                fontSize = 12.sp,
-                                fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Normal,
-                                color = if (isActive) Color(0xFF10B981) else MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
+                        )
+                        ModeCard(
+                            title = "Download Mode (Offline)",
+                            subtitle = "Play saved music locally from disk. Hides un-downloaded tracks from library.",
+                            icon = Icons.Default.Download,
+                            isSelected = !isStreamingEnabled,
+                            onClick = { syncViewModel.setStreamingEnabled(false) },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
                     }
-                    val tidalActive = configTidalRelay != null
-                    val tidalDetail = if (configTidalRelay != null) "configured (Stash relay)" else "not configured"
+                } else {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        horizontalArrangement = Arrangement.spacedBy(16.dp),
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Box(
-                                modifier = Modifier
-                                    .size(8.dp)
-                                    .background(
-                                        if (tidalActive) Color(0xFF10B981) else MaterialTheme.colorScheme.outline,
-                                        shape = RoundedCornerShape(4.dp),
-                                    ),
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = "Tidal Lossless",
-                                fontSize = 13.sp,
-                                color = MaterialTheme.colorScheme.onSurface,
-                            )
-                        }
-                        Text(
-                            text = tidalDetail,
-                            fontSize = 12.sp,
-                            fontWeight = if (tidalActive) FontWeight.SemiBold else FontWeight.Normal,
-                            color = if (tidalActive) Color(0xFF10B981) else MaterialTheme.colorScheme.onSurfaceVariant,
+                        ModeCard(
+                            title = "Streaming Mode (Online)",
+                            subtitle = "Stream entire library on-demand. Requires active internet connection.",
+                            icon = Icons.Default.Cloud,
+                            isSelected = isStreamingEnabled,
+                            onClick = { syncViewModel.setStreamingEnabled(true) },
+                            modifier = Modifier.weight(1f),
+                        )
+                        ModeCard(
+                            title = "Download Mode (Offline)",
+                            subtitle = "Play saved music locally from disk. Hides un-downloaded tracks from library.",
+                            icon = Icons.Default.Download,
+                            isSelected = !isStreamingEnabled,
+                            onClick = { syncViewModel.setStreamingEnabled(false) },
+                            modifier = Modifier.weight(1f),
                         )
                     }
                 }
             }
-        }
-        Spacer(modifier = Modifier.height(24.dp))
+            Spacer(modifier = Modifier.height(24.dp))
 
-        // ── 3. Connected Services & Credentials ────────────────────────────
-        SettingsSectionHeader(title = "Connected Services & Credentials", icon = Icons.Default.Cloud)
-        SettingsGroupContainer {
-            // Spotify
-            SettingsServiceRow(
-                serviceName = "Spotify",
-                detail = if (isSpotifyConnected) "sp_dc cookie connected (encrypted at rest with AES-256)" else "Connect sp_dc cookie to sync liked songs and playlists",
-                status = if (isSpotifyConnected) "Connected" else "Connect",
-                accentColor = Color(0xFF1DB954),
-                isConnected = isSpotifyConnected,
-                onAction = {
-                    if (isSpotifyConnected) {
-                        scope.launch { tokenManager.clearAuth(AuthService.SPOTIFY) }
-                    } else {
-                        showSpotifyDialog = true
+            // ── 2. Audio & Download Quality ────────────────────────────────────
+            SettingsSectionHeader(title = "Audio & Download Quality", icon = Icons.Default.Audiotrack)
+            SettingsGroupContainer {
+                Text(
+                    text = "Audio Quality Tier",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = "Governs maximum bitrates for downloads and stream resolution",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    QualityTier.entries.forEach { tier ->
+                        FilterChip(
+                            selected = currentQualityTier == tier,
+                            onClick = { scope.launch { qualityPreference.setQualityTier(tier) } },
+                            label = { Text("${tier.label} (${tier.bitrateKbps}k)") },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            ),
+                        )
                     }
-                },
-            )
-            SettingsDivider()
+                }
 
-            // YouTube Music
-            SettingsServiceRow(
-                serviceName = "YouTube Music",
-                detail = if (isYouTubeConnected) "YouTube session cookie connected (encrypted at rest)" else "Connect cookies for age-restricted & premium streaming/downloads",
-                status = if (isYouTubeConnected) "Connected" else "Connect",
-                accentColor = Color(0xFFFF0000),
-                isConnected = isYouTubeConnected,
-                onAction = {
-                    if (isYouTubeConnected) {
-                        scope.launch { tokenManager.clearAuth(AuthService.YOUTUBE_MUSIC) }
-                    } else {
-                        showYouTubeDialog = true
-                    }
-                },
-            )
-            SettingsDivider()
+                SettingsDivider()
 
-            // Qobuz Lossless BYO
-            val isQobuzConnected = !qobuzConnectedEmail.isNullOrBlank()
-            SettingsServiceRow(
-                serviceName = "Qobuz (Lossless FLAC)",
-                detail = if (isQobuzConnected) "Logged in as $qobuzConnectedEmail (encrypted credentials)" else "Bring your own Qobuz subscription for studio-quality 24-bit FLAC",
-                status = if (isQobuzConnected) "Connected" else "Connect",
-                accentColor = Color(0xFF2563EB),
-                isConnected = isQobuzConnected,
-                onAction = {
-                    if (isQobuzConnected) {
-                        scope.launch {
-                            qobuzAccountConnector.disconnect()
-                            qobuzConnectedEmail = null
+                Text(
+                    text = "Download Mode Target",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = "What downloads save to local storage: lossless FLAC or high-bitrate lossy",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    DownloadMode.entries.forEach { mode ->
+                        val label = when (mode) {
+                            DownloadMode.LOSSLESS -> "Lossless (FLAC)"
+                            DownloadMode.AAC -> "Tidal AAC (320k)"
+                            DownloadMode.OPUS -> "YouTube (Opus)"
                         }
-                    } else {
-                        showQobuzDialog = true
+                        FilterChip(
+                            selected = currentDownloadMode == mode,
+                            onClick = { scope.launch { losslessSourcePreferences.setDownloadMode(mode) } },
+                            label = { Text(label) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            ),
+                        )
                     }
-                },
-            )
-        }
-        Spacer(modifier = Modifier.height(24.dp))
+                }
 
-        // ── 4. Appearance & Theme ─────────────────────────────────────────
-        SettingsSectionHeader(title = "Appearance", icon = Icons.Default.Palette)
-        SettingsGroupContainer {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                ThemeCard(
-                    title = "Dark Theme",
-                    subtitle = "Deep purple & dark slate",
-                    icon = Icons.Default.DarkMode,
-                    isSelected = isDarkTheme && !isAmoledTheme,
-                    onClick = { onThemeChanged(true, false) },
-                    modifier = Modifier.weight(1f),
+                SettingsDivider()
+
+                SettingsToggleRow(
+                    title = "Lossless FLAC Streaming",
+                    subtitle = "Prioritize studio-quality 16-bit/24-bit FLAC from Qobuz & Tidal when streaming online",
+                    checked = isLosslessStreamingEnabled,
+                    onCheckedChange = { scope.launch { losslessSourcePreferences.setEnabled(it) } },
                 )
-                ThemeCard(
-                    title = "AMOLED Black",
-                    subtitle = "Pure black background",
-                    icon = Icons.Default.CheckCircle,
-                    isSelected = isDarkTheme && isAmoledTheme,
-                    onClick = { onThemeChanged(true, true) },
-                    modifier = Modifier.weight(1f),
+
+                SettingsDivider()
+
+                SettingsToggleRow(
+                    title = "Lossy Fallback when FLAC Unavailable",
+                    subtitle = "Falls back to 320kbps lossy audio if the song cannot be found on Qobuz/Tidal",
+                    checked = youtubeFallback,
+                    onCheckedChange = { scope.launch { losslessSourcePreferences.setYoutubeFallbackEnabled(it) } },
                 )
-                ThemeCard(
-                    title = "Light Theme",
-                    subtitle = "Clean slate & white",
-                    icon = Icons.Default.LightMode,
-                    isSelected = !isDarkTheme,
-                    onClick = { onThemeChanged(false, false) },
-                    modifier = Modifier.weight(1f),
-                )
+
+                if (routingRows.isNotEmpty()) {
+                    SettingsDivider()
+                    Text(
+                        text = "Active Lossless Routing Status",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        routingRows.forEach { row ->
+                            val isActive = row.state != RoutingState.NOT_CONFIGURED
+                            RoutingStatusRow(
+                                label = row.label,
+                                detail = row.detail,
+                                isActive = isActive,
+                            )
+                        }
+                        val tidalActive = configTidalRelay != null
+                        RoutingStatusRow(
+                            label = "Tidal Lossless",
+                            detail = if (tidalActive) "configured (Stash relay)" else "not configured",
+                            isActive = tidalActive,
+                        )
+                    }
+                }
             }
-        }
-        Spacer(modifier = Modifier.height(24.dp))
+            Spacer(modifier = Modifier.height(24.dp))
 
-        // ── 5. Storage & Cache ─────────────────────────────────────────────
-        SettingsSectionHeader(title = "Storage & Cache", icon = Icons.Default.Folder)
-        SettingsGroupContainer {
-            SettingsDetailRow(
-                label = "Application Data Directory",
-                value = appPaths.filesDir.absolutePath,
-            )
-            SettingsDivider()
-            SettingsDetailRow(
-                label = "Cache Directory",
-                value = appPaths.cacheDir.absolutePath,
-            )
-            Spacer(modifier = Modifier.height(12.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Button(
-                    onClick = {
-                        try {
-                            appPaths.cacheDir.deleteRecursively()
-                            appPaths.cacheDir.mkdirs()
-                            cacheClearedMessage = "Cache cleared successfully."
-                        } catch (e: Exception) {
-                            cacheClearedMessage = "Failed to clear cache: ${e.message}"
+            // ── 3. Connected Services & Credentials ────────────────────────────
+            SettingsSectionHeader(title = "Connected Services & Credentials", icon = Icons.Default.Cloud)
+            SettingsGroupContainer {
+                SettingsServiceRow(
+                    serviceName = "Spotify",
+                    detail = if (isSpotifyConnected) "sp_dc cookie connected (encrypted at rest with AES-256)" else "Connect sp_dc cookie to sync liked songs and playlists",
+                    status = if (isSpotifyConnected) "Connected" else "Connect",
+                    accentColor = extendedColors.spotifyGreen,
+                    isConnected = isSpotifyConnected,
+                    onAction = {
+                        if (isSpotifyConnected) {
+                            scope.launch { tokenManager.clearAuth(AuthService.SPOTIFY) }
+                        } else {
+                            showSpotifyDialog = true
                         }
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = StashPurple),
-                ) {
-                    Icon(Icons.Default.CleaningServices, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Clear Temporary Cache")
+                )
+                SettingsDivider()
+
+                SettingsServiceRow(
+                    serviceName = "YouTube Music",
+                    detail = if (isYouTubeConnected) "YouTube session cookie connected (encrypted at rest)" else "Connect cookies for age-restricted & premium streaming/downloads",
+                    status = if (isYouTubeConnected) "Connected" else "Connect",
+                    accentColor = extendedColors.youtubeRed,
+                    isConnected = isYouTubeConnected,
+                    onAction = {
+                        if (isYouTubeConnected) {
+                            scope.launch { tokenManager.clearAuth(AuthService.YOUTUBE_MUSIC) }
+                        } else {
+                            showYouTubeDialog = true
+                        }
+                    },
+                )
+                SettingsDivider()
+
+                val isQobuzConnected = !qobuzConnectedEmail.isNullOrBlank()
+                SettingsServiceRow(
+                    serviceName = "Qobuz (Lossless FLAC)",
+                    detail = if (isQobuzConnected) "Logged in as $qobuzConnectedEmail (encrypted credentials)" else "Bring your own Qobuz subscription for studio-quality 24-bit FLAC",
+                    status = if (isQobuzConnected) "Connected" else "Connect",
+                    accentColor = extendedColors.cyan,
+                    isConnected = isQobuzConnected,
+                    onAction = {
+                        if (isQobuzConnected) {
+                            scope.launch {
+                                qobuzAccountConnector.disconnect()
+                                qobuzConnectedEmail = null
+                            }
+                        } else {
+                            showQobuzDialog = true
+                        }
+                    },
+                )
+            }
+            Spacer(modifier = Modifier.height(24.dp))
+
+            // ── 4. Appearance & Theme (persisted, matching Android) ────────────
+            SettingsSectionHeader(title = "Appearance", icon = Icons.Default.Palette)
+            SettingsGroupContainer {
+                Text(
+                    text = "Theme",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                val themeChoices = listOf(
+                    Triple(ThemeMode.SYSTEM, "System", Icons.Default.BrightnessAuto to "Follow OS appearance"),
+                    Triple(ThemeMode.DARK, "Dark", Icons.Default.DarkMode to "Low-glare dark canvas"),
+                    Triple(ThemeMode.LIGHT, "Light", Icons.Default.LightMode to "Warm lavender & white"),
+                )
+                if (isCompact) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        themeChoices.forEach { (mode, title, iconAndSub) ->
+                            ThemeCard(
+                                title = title,
+                                subtitle = iconAndSub.second,
+                                icon = iconAndSub.first,
+                                isSelected = themeMode == mode,
+                                onClick = { scope.launch { themePreference.setThemeMode(mode) } },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        themeChoices.forEach { (mode, title, iconAndSub) ->
+                            ThemeCard(
+                                title = title,
+                                subtitle = iconAndSub.second,
+                                icon = iconAndSub.first,
+                                isSelected = themeMode == mode,
+                                onClick = { scope.launch { themePreference.setThemeMode(mode) } },
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                    }
                 }
-                if (cacheClearedMessage != null) {
-                    Spacer(modifier = Modifier.width(16.dp))
-                    Text(
-                        text = cacheClearedMessage!!,
-                        color = StashCyan,
-                        fontSize = 13.sp,
+
+                SettingsDivider()
+
+                SettingsToggleRow(
+                    title = "Pure Black (AMOLED)",
+                    subtitle = "Use true #000000 canvas in Dark mode (dormant while Light theme is active)",
+                    checked = amoledDark,
+                    onCheckedChange = { scope.launch { themePreference.setAmoledDark(it) } },
+                )
+
+                SettingsDivider()
+
+                Text(
+                    text = "Album Colours",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = "Tint accents and Home's top glow from the currently playing song's artwork",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    FilterChip(
+                        selected = albumColours == AlbumColourMode.FOLLOW_SONG,
+                        onClick = { scope.launch { themePreference.setAlbumColours(AlbumColourMode.FOLLOW_SONG) } },
+                        label = { Text("Follow song") },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                            selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                            containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                            labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        ),
+                    )
+                    FilterChip(
+                        selected = albumColours == AlbumColourMode.NEUTRAL,
+                        onClick = { scope.launch { themePreference.setAlbumColours(AlbumColourMode.NEUTRAL) } },
+                        label = { Text("Neutral") },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                            selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                            containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                            labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        ),
                     )
                 }
             }
-        }
-        Spacer(modifier = Modifier.height(24.dp))
+            Spacer(modifier = Modifier.height(24.dp))
 
-        // ── 6. System Information ──────────────────────────────────────────
-        SettingsSectionHeader(title = "System & Environment", icon = Icons.Default.Computer)
-        SettingsGroupContainer {
-            SettingsDetailRow(
-                label = "Operating System",
-                value = "${platformInfo.osName} (${System.getProperty("os.arch")})",
-            )
-            SettingsDivider()
-            SettingsDetailRow(
-                label = "Playback Engine",
-                value = mpvStatusMessage,
-            )
-            SettingsDivider()
-            SettingsDetailRow(
-                label = "Java Runtime Environment",
-                value = "JVM ${System.getProperty("java.version")} (${System.getProperty("java.vendor")})",
-            )
-            SettingsDivider()
-            SettingsDetailRow(
-                label = "Stash Desktop Version",
-                value = "1.0.0 (Compose Multiplatform Desktop)",
-            )
+            // ── 5. Storage & Cache ─────────────────────────────────────────────
+            SettingsSectionHeader(title = "Storage & Cache", icon = Icons.Default.Folder)
+            SettingsGroupContainer {
+                SettingsDetailRow(
+                    label = "Application Data Directory",
+                    value = appPaths.filesDir.absolutePath,
+                )
+                SettingsDivider()
+                SettingsDetailRow(
+                    label = "Cache Directory",
+                    value = appPaths.cacheDir.absolutePath,
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Button(
+                        onClick = {
+                            try {
+                                appPaths.cacheDir.deleteRecursively()
+                                appPaths.cacheDir.mkdirs()
+                                cacheClearedMessage = "Cache cleared successfully."
+                            } catch (e: Exception) {
+                                cacheClearedMessage = "Failed to clear cache: ${e.message}"
+                            }
+                        },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary,
+                        ),
+                    ) {
+                        Icon(Icons.Default.CleaningServices, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Clear Temporary Cache")
+                    }
+                    if (cacheClearedMessage != null) {
+                        Text(
+                            text = cacheClearedMessage!!,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = chrome.ink,
+                        )
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.height(24.dp))
+
+            // ── 6. System Information ──────────────────────────────────────────
+            SettingsSectionHeader(title = "System & Environment", icon = Icons.Default.Computer)
+            SettingsGroupContainer {
+                SettingsDetailRow(
+                    label = "Operating System",
+                    value = "${platformInfo.osName} (${System.getProperty("os.arch")})",
+                )
+                SettingsDivider()
+                SettingsDetailRow(
+                    label = "Playback Engine",
+                    value = mpvStatusMessage,
+                )
+                SettingsDivider()
+                SettingsDetailRow(
+                    label = "Java Runtime Environment",
+                    value = "JVM ${System.getProperty("java.version")} (${System.getProperty("java.vendor")})",
+                )
+                SettingsDivider()
+                SettingsDetailRow(
+                    label = "Stash Desktop Version",
+                    value = "1.0.0 (Compose Multiplatform Desktop)",
+                )
+            }
+            Spacer(modifier = Modifier.height(36.dp))
         }
-        Spacer(modifier = Modifier.height(40.dp))
     }
 
     // ── Dialogs ────────────────────────────────────────────────────────────
 
-    // Spotify Cookie Dialog
     if (showSpotifyDialog) {
         var spDcInput by remember { mutableStateOf("") }
         AlertDialog(
@@ -564,8 +572,8 @@ fun DesktopSettingsScreen(
                 Column {
                     Text(
                         text = "Paste your 'sp_dc' cookie from open.spotify.com. It is encrypted at rest using OS-level AES-256 (DPAPI on Windows / Keychain on macOS).",
-                        fontSize = 13.sp,
-                        color = Color(0xFF94A3B8),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Spacer(modifier = Modifier.height(12.dp))
                     OutlinedTextField(
@@ -589,7 +597,10 @@ fun DesktopSettingsScreen(
                             }
                         }
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = StashPurple),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                    ),
                 ) {
                     Text("Save & Connect")
                 }
@@ -602,7 +613,6 @@ fun DesktopSettingsScreen(
         )
     }
 
-    // YouTube Cookie Dialog
     if (showYouTubeDialog) {
         var ytCookieInput by remember { mutableStateOf("") }
         AlertDialog(
@@ -612,8 +622,8 @@ fun DesktopSettingsScreen(
                 Column {
                     Text(
                         text = "Paste cookies.txt content or raw Cookie header from music.youtube.com for age-restricted / premium stream access. Encrypted at rest.",
-                        fontSize = 13.sp,
-                        color = Color(0xFF94A3B8),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Spacer(modifier = Modifier.height(12.dp))
                     OutlinedTextField(
@@ -637,7 +647,10 @@ fun DesktopSettingsScreen(
                             }
                         }
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = StashPurple),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                    ),
                 ) {
                     Text("Save Cookies")
                 }
@@ -650,7 +663,6 @@ fun DesktopSettingsScreen(
         )
     }
 
-    // Qobuz Account Dialog
     if (showQobuzDialog) {
         var emailInput by remember { mutableStateOf("") }
         var passwordInput by remember { mutableStateOf("") }
@@ -664,8 +676,8 @@ fun DesktopSettingsScreen(
                 Column {
                     Text(
                         text = "Sign in to your Qobuz account to enable direct Hi-Res 24-bit/192kHz FLAC streaming and downloads. Tokens are encrypted at rest with AES-256.",
-                        fontSize = 13.sp,
-                        color = Color(0xFF94A3B8),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Spacer(modifier = Modifier.height(12.dp))
                     OutlinedTextField(
@@ -689,8 +701,8 @@ fun DesktopSettingsScreen(
                         Spacer(modifier = Modifier.height(8.dp))
                         Text(
                             text = errorMessage!!,
-                            color = Color(0xFFEF4444),
-                            fontSize = 12.sp,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
                         )
                     }
                 }
@@ -721,10 +733,17 @@ fun DesktopSettingsScreen(
                         }
                     },
                     enabled = !isLoggingIn && emailInput.isNotBlank() && passwordInput.isNotBlank(),
-                    colors = ButtonDefaults.buttonColors(containerColor = StashPurple),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                    ),
                 ) {
                     if (isLoggingIn) {
-                        CircularProgressIndicator(modifier = Modifier.size(16.dp), color = Color.White)
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            color = MaterialTheme.colorScheme.onPrimary,
+                            strokeWidth = 2.dp,
+                        )
                     } else {
                         Text("Sign In")
                     }
@@ -737,12 +756,84 @@ fun DesktopSettingsScreen(
             },
         )
     }
+}
 
-    // Custom Qobuz Endpoint Dialog
+@Composable
+private fun SettingsToggleRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                checkedTrackColor = MaterialTheme.colorScheme.primary,
+            ),
+        )
+    }
+}
+
+@Composable
+private fun RoutingStatusRow(
+    label: String,
+    detail: String,
+    isActive: Boolean,
+) {
+    val success = StashTheme.extendedColors.success
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                modifier = Modifier
+                    .size(8.dp)
+                    .background(
+                        if (isActive) success else MaterialTheme.colorScheme.outline,
+                        shape = RoundedCornerShape(4.dp),
+                    ),
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+        }
+        Text(
+            text = detail,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Normal,
+            color = if (isActive) success else MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
 }
 
 @Composable
 private fun SettingsSectionHeader(title: String, icon: ImageVector) {
+    val chrome = LocalAlbumChrome.current
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier.padding(bottom = 12.dp),
@@ -750,14 +841,13 @@ private fun SettingsSectionHeader(title: String, icon: ImageVector) {
         Icon(
             imageVector = icon,
             contentDescription = null,
-            tint = StashCyan,
+            tint = chrome.ink,
             modifier = Modifier.size(20.dp),
         )
         Spacer(modifier = Modifier.width(10.dp))
         Text(
             text = title,
-            fontSize = 18.sp,
-            fontWeight = FontWeight.SemiBold,
+            style = MaterialTheme.typography.titleMedium,
             color = MaterialTheme.colorScheme.onBackground,
         )
     }
@@ -769,7 +859,8 @@ private fun SettingsGroupContainer(content: @Composable () -> Unit) {
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        border = BorderStroke(1.dp, StashTheme.extendedColors.glassBorder),
     ) {
         Column(modifier = Modifier.padding(20.dp)) {
             content()
@@ -786,21 +877,20 @@ private fun SettingsDetailRow(
     Column {
         Text(
             text = label,
-            fontSize = 14.sp,
-            fontWeight = FontWeight.Medium,
+            style = MaterialTheme.typography.titleSmall,
             color = MaterialTheme.colorScheme.onSurface,
         )
         Spacer(modifier = Modifier.height(2.dp))
         Text(
             text = value,
-            fontSize = 13.sp,
+            style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         if (description != null) {
             Spacer(modifier = Modifier.height(4.dp))
             Text(
                 text = description,
-                fontSize = 12.sp,
+                style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.primary,
             )
         }
@@ -831,15 +921,14 @@ private fun SettingsServiceRow(
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
                     text = serviceName,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.SemiBold,
+                    style = MaterialTheme.typography.titleSmall,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
             }
             Spacer(modifier = Modifier.height(4.dp))
             Text(
                 text = detail,
-                fontSize = 12.sp,
+                style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
@@ -848,14 +937,16 @@ private fun SettingsServiceRow(
             onClick = onAction,
             shape = RoundedCornerShape(8.dp),
             colors = if (isConnected) {
-                androidx.compose.material3.ButtonDefaults.outlinedButtonColors(
+                ButtonDefaults.outlinedButtonColors(
                     contentColor = MaterialTheme.colorScheme.primary,
                 )
             } else {
-                androidx.compose.material3.ButtonDefaults.outlinedButtonColors()
+                ButtonDefaults.outlinedButtonColors(
+                    contentColor = MaterialTheme.colorScheme.onSurface,
+                )
             },
         ) {
-            Text(if (isConnected) "Disconnect" else status, fontSize = 12.sp)
+            Text(if (isConnected) "Disconnect" else status, style = MaterialTheme.typography.labelMedium)
         }
     }
 }
@@ -867,7 +958,7 @@ private fun SettingsDivider() {
             .fillMaxWidth()
             .padding(vertical = 12.dp)
             .height(1.dp)
-            .background(MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
+            .background(StashTheme.extendedColors.glassBorder),
     )
 }
 
@@ -881,14 +972,24 @@ private fun ModeCard(
     modifier: Modifier = Modifier,
 ) {
     val containerBg = if (isSelected) {
-        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
+        MaterialTheme.colorScheme.primaryContainer
     } else {
         MaterialTheme.colorScheme.surfaceVariant
+    }
+    val contentCol = if (isSelected) {
+        MaterialTheme.colorScheme.onPrimaryContainer
+    } else {
+        MaterialTheme.colorScheme.onSurface
+    }
+    val secondaryCol = if (isSelected) {
+        MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
+    } else {
+        MaterialTheme.colorScheme.onSurfaceVariant
     }
     val borderColor = if (isSelected) {
         MaterialTheme.colorScheme.primary
     } else {
-        MaterialTheme.colorScheme.outline
+        StashTheme.extendedColors.glassBorder
     }
 
     Surface(
@@ -896,7 +997,8 @@ private fun ModeCard(
         modifier = modifier,
         shape = RoundedCornerShape(12.dp),
         color = containerBg,
-        border = BorderStroke(1.5.dp, borderColor),
+        contentColor = contentCol,
+        border = BorderStroke(if (isSelected) 1.5.dp else 1.dp, borderColor),
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
             Row(
@@ -907,30 +1009,29 @@ private fun ModeCard(
                 Icon(
                     imageVector = icon,
                     contentDescription = null,
-                    tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(24.dp),
+                    tint = if (isSelected) contentCol else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(22.dp),
                 )
                 if (isSelected) {
                     Icon(
                         imageVector = Icons.Default.CheckCircle,
                         contentDescription = "Active Mode",
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(20.dp),
+                        tint = contentCol,
+                        modifier = Modifier.size(18.dp),
                     )
                 }
             }
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(10.dp))
             Text(
                 text = title,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurface,
+                style = MaterialTheme.typography.titleSmall,
+                color = contentCol,
             )
             Spacer(modifier = Modifier.height(4.dp))
             Text(
                 text = subtitle,
-                fontSize = 12.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodySmall,
+                color = secondaryCol,
             )
         }
     }
@@ -946,14 +1047,24 @@ private fun ThemeCard(
     modifier: Modifier = Modifier,
 ) {
     val containerBg = if (isSelected) {
-        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
+        MaterialTheme.colorScheme.primaryContainer
     } else {
         MaterialTheme.colorScheme.surfaceVariant
+    }
+    val contentCol = if (isSelected) {
+        MaterialTheme.colorScheme.onPrimaryContainer
+    } else {
+        MaterialTheme.colorScheme.onSurface
+    }
+    val secondaryCol = if (isSelected) {
+        MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
+    } else {
+        MaterialTheme.colorScheme.onSurfaceVariant
     }
     val borderColor = if (isSelected) {
         MaterialTheme.colorScheme.primary
     } else {
-        MaterialTheme.colorScheme.outline
+        StashTheme.extendedColors.glassBorder
     }
 
     Surface(
@@ -961,9 +1072,10 @@ private fun ThemeCard(
         modifier = modifier,
         shape = RoundedCornerShape(12.dp),
         color = containerBg,
-        border = BorderStroke(1.5.dp, borderColor),
+        contentColor = contentCol,
+        border = BorderStroke(if (isSelected) 1.5.dp else 1.dp, borderColor),
     ) {
-        Column(modifier = Modifier.padding(16.dp)) {
+        Column(modifier = Modifier.padding(14.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -972,30 +1084,29 @@ private fun ThemeCard(
                 Icon(
                     imageVector = icon,
                     contentDescription = null,
-                    tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(24.dp),
+                    tint = if (isSelected) contentCol else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(22.dp),
                 )
                 if (isSelected) {
                     Icon(
                         imageVector = Icons.Default.CheckCircle,
                         contentDescription = "Selected",
-                        tint = MaterialTheme.colorScheme.primary,
+                        tint = contentCol,
                         modifier = Modifier.size(18.dp),
                     )
                 }
             }
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(10.dp))
             Text(
                 text = title,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurface,
+                style = MaterialTheme.typography.titleSmall,
+                color = contentCol,
             )
             Spacer(modifier = Modifier.height(2.dp))
             Text(
                 text = subtitle,
-                fontSize = 11.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodySmall,
+                color = secondaryCol,
             )
         }
     }

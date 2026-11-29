@@ -116,6 +116,10 @@ abstract class DesktopDownloadModule {
     @Singleton
     abstract fun bindHomeDiscoveryRepository(impl: com.stash.data.download.lossless.qbdlx.HomeDiscoveryRepositoryImpl): com.stash.core.data.discovery.HomeDiscoveryRepository
 
+    @Binds
+    @Singleton
+    abstract fun bindQobuzAlbumFetcher(impl: com.stash.data.download.lossless.qbdlx.QobuzAlbumFetcherImpl): com.stash.core.data.discography.QobuzAlbumFetcher
+
     @Binds @Singleton
     abstract fun bindAddonRegistry(impl: InTreeAddonRegistry): AddonRegistry
 

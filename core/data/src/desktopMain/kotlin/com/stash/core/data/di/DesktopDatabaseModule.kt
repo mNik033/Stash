@@ -233,6 +233,11 @@ object DesktopDatabaseModule {
 
     @Provides
     @Singleton
+    fun provideThemePreference(impl: com.stash.core.data.prefs.DesktopThemePreference): com.stash.core.data.prefs.ThemePreference =
+        impl
+
+    @Provides
+    @Singleton
     fun provideFlacUpgradeEnqueuer(impl: com.stash.core.data.sync.DesktopFlacUpgradeEnqueuer): com.stash.core.data.sync.FlacUpgradeEnqueuer =
         impl
 
@@ -306,15 +311,10 @@ object DesktopDatabaseModule {
     @Singleton
     fun provideAlbumCache(
         api: com.stash.data.ytmusic.YTMusicApiClient,
+        qobuzFetcher: com.stash.core.data.discography.QobuzAlbumFetcher,
     ): com.stash.core.data.cache.AlbumCache = com.stash.core.data.cache.AlbumCache(
         api = api,
-        qobuzFetcher = object : com.stash.core.data.discography.QobuzAlbumFetcher {
-            override suspend fun getAlbum(qobuzAlbumId: String): com.stash.data.ytmusic.model.AlbumDetail =
-                error("Qobuz albums are not supported on desktop yet")
-
-            override suspend fun getPlaylist(playlistId: String): com.stash.data.ytmusic.model.AlbumDetail =
-                error("Qobuz playlists are not supported on desktop yet")
-        },
+        qobuzFetcher = qobuzFetcher,
     )
 }
 
