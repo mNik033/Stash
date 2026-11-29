@@ -27,7 +27,7 @@ actual fun failedDownloadsViewModel(): FailedDownloadsViewModel =
 
 @Composable
 actual fun failedMatchesViewModel(): FailedMatchesViewModel =
-    LocalFailedMatchesViewModel.current ?: remember { FailedMatchesViewModel() }
+    LocalFailedMatchesViewModel.current ?: error("LocalFailedMatchesViewModel not provided")
 
 actual fun formatRelativeTime(timestampMs: Long): String {
     val now = System.currentTimeMillis()

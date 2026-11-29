@@ -156,6 +156,9 @@ sealed interface DesktopScreen {
     data object Downloads : DesktopScreen
     data object FailedDownloads : DesktopScreen
     data object FailedMatches : DesktopScreen
+    data object SyncHistory : DesktopScreen
+    data class ManagePlaylists(val source: com.stash.feature.sync.SyncSource) : DesktopScreen
+    data class MoodDetail(val params: String, val title: String) : DesktopScreen
     data object Settings : DesktopScreen
     data class PlaylistDetail(val playlistId: Long) : DesktopScreen
     data class AlbumDetail(
@@ -211,11 +214,14 @@ fun DesktopScaffold(
         is DesktopScreen.MixBuilder -> DesktopNavTab.Library
         DesktopScreen.Search,
         is DesktopScreen.ArtistProfile,
-        is DesktopScreen.AlbumDiscovery -> DesktopNavTab.Search
+        is DesktopScreen.AlbumDiscovery,
+        is DesktopScreen.MoodDetail -> DesktopNavTab.Search
         DesktopScreen.Sync,
         DesktopScreen.Downloads,
         DesktopScreen.FailedDownloads,
-        DesktopScreen.FailedMatches -> DesktopNavTab.Sync
+        DesktopScreen.FailedMatches,
+        DesktopScreen.SyncHistory,
+        is DesktopScreen.ManagePlaylists -> DesktopNavTab.Sync
         DesktopScreen.Settings -> DesktopNavTab.Settings
     }
 
@@ -236,6 +242,7 @@ fun DesktopScaffold(
         LocalLibraryViewModel provides remember { component.libraryViewModel() },
         LocalAllSongsViewModel provides remember { component.allSongsViewModel() },
         LocalSearchViewModel provides remember { component.searchViewModel() },
+        com.stash.feature.search.LocalMoodBrowseViewModel provides remember { component.moodBrowseViewModel() },
         LocalSyncViewModel provides remember { component.syncViewModel() },
         LocalDownloadManagementViewModel provides remember { component.downloadManagementViewModel() },
         LocalFailedDownloadsViewModel provides remember { component.failedDownloadsViewModel() },
@@ -472,6 +479,9 @@ fun DesktopScaffold(
                                         ),
                                     )
                                 },
+                                onOpenMood = { tile ->
+                                    backStack.add(DesktopScreen.MoodDetail(params = tile.params, title = tile.title))
+                                },
                             )
                         }
                         DesktopScreen.Sync -> {
@@ -485,16 +495,68 @@ fun DesktopScaffold(
                                 onNavigateToAccounts = {
                                     backStack.add(DesktopScreen.Settings)
                                 },
-                                onManageSource = {
-                                    backStack.add(DesktopScreen.Settings)
+                                onManageSource = { source ->
+                                    backStack.add(DesktopScreen.ManagePlaylists(source))
                                 },
                                 onOpenHistory = {
-                                    backStack.add(DesktopScreen.Downloads)
+                                    backStack.add(DesktopScreen.SyncHistory)
                                 },
                                 onOpenPlaylist = { id ->
                                     backStack.add(DesktopScreen.PlaylistDetail(id))
                                 },
                             )
+                        }
+                        DesktopScreen.SyncHistory -> {
+                            com.stash.feature.sync.SyncHistoryScreen(
+                                onBack = {
+                                    if (backStack.size > 1) backStack.removeAt(backStack.lastIndex)
+                                },
+                                onNavigateToBlockedSongs = {
+                                    backStack.add(DesktopScreen.Settings)
+                                },
+                                onNavigateToDownloads = {
+                                    backStack.add(DesktopScreen.Downloads)
+                                },
+                                onManageSource = { source ->
+                                    backStack.add(DesktopScreen.ManagePlaylists(source))
+                                },
+                            )
+                        }
+                        is DesktopScreen.ManagePlaylists -> {
+                            com.stash.feature.sync.ManagePlaylistsScreen(
+                                source = screen.source,
+                                onBack = {
+                                    if (backStack.size > 1) backStack.removeAt(backStack.lastIndex)
+                                },
+                                onOpenPlaylist = { id ->
+                                    backStack.add(DesktopScreen.PlaylistDetail(id))
+                                },
+                            )
+                        }
+                        is DesktopScreen.MoodDetail -> {
+                            val vm = remember(screen.params) {
+                                component.moodViewModel(screen.params, screen.title)
+                            }
+                            CompositionLocalProvider(com.stash.feature.search.LocalMoodViewModel provides vm) {
+                                com.stash.feature.search.MoodScreen(
+                                    onBack = {
+                                        if (backStack.size > 1) backStack.removeAt(backStack.lastIndex)
+                                    },
+                                    onOpenAlbum = { album ->
+                                        backStack.add(
+                                            DesktopScreen.AlbumDiscovery(
+                                                browseId = album.id,
+                                                title = album.title,
+                                                artist = album.artist,
+                                                thumbnailUrl = album.thumbnailUrl,
+                                                year = album.year,
+                                                source = album.source,
+                                                qobuzTrackCount = album.trackCount,
+                                            ),
+                                        )
+                                    },
+                                )
+                            }
                         }
                         DesktopScreen.Downloads -> {
                             DownloadManagementScreen(

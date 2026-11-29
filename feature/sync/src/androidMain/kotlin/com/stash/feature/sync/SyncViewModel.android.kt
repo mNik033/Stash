@@ -443,7 +443,7 @@ actual open class SyncViewModel @Inject constructor(
      * never a run started per playlist. The rows offered are in the library already (taken-out
      * ones aren't offered).
      */
-    fun onSaveAll(playlistIds: List<Long>) {
+    actual fun onSaveAll(playlistIds: List<Long>) {
         if (playlistIds.isEmpty()) return
         viewModelScope.launch {
             if (!streamingPreference.current()) {
@@ -454,7 +454,7 @@ actual open class SyncViewModel @Inject constructor(
         }
     }
 
-    fun onSavePlaylist(playlistId: Long, save: Boolean) {
+    actual fun onSavePlaylist(playlistId: Long, save: Boolean) {
         viewModelScope.launch {
             // Saving one that's out of the library brings it back: saved is in.
             if (save) playlistDao.setUserHidden(playlistId, false)
@@ -504,11 +504,11 @@ actual open class SyncViewModel @Inject constructor(
     }
 
     /** A mix's Stack switch: keep every song it brings, from the next sync on. */
-    fun onSetStack(playlistId: Long, on: Boolean) {
+    actual fun onSetStack(playlistId: Long, on: Boolean) {
         viewModelScope.launch { playlistDao.setStackSongs(playlistId, on) }
     }
 
-    fun onSetInLibrary(playlistId: Long, inLibrary: Boolean) {
+    actual fun onSetInLibrary(playlistId: Long, inLibrary: Boolean) {
         viewModelScope.launch {
             if (!inLibrary) {
                 musicRepository.setPlaylistDownload(playlistId, false)

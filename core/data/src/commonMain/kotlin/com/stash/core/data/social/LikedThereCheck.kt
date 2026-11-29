@@ -1,10 +1,10 @@
 package com.stash.core.data.social
 
-import android.util.Log
+import com.stash.core.common.Log
 import com.stash.core.data.db.dao.PlaylistDao
 import com.stash.core.data.lastfm.LastFmApiClient
 import com.stash.core.data.lastfm.LastFmSessionPreference
-import com.stash.core.data.sync.SyncPreferencesManager
+import com.stash.core.data.sync.SpotifySyncModeProvider
 import com.stash.core.model.SyncMode
 import com.stash.core.model.Track
 import com.stash.data.ytmusic.InnerTubeClient
@@ -48,7 +48,7 @@ interface LikedThereCheck {
 @Singleton
 class ServiceLikedThereCheck @Inject constructor(
     private val playlistDao: PlaylistDao,
-    private val syncPreferencesManager: SyncPreferencesManager,
+    private val spotifySyncModeProvider: SpotifySyncModeProvider,
     private val innerTubeClient: InnerTubeClient,
     private val lastFmApiClient: LastFmApiClient,
     private val lastFmSessionPreference: LastFmSessionPreference,
@@ -60,7 +60,7 @@ class ServiceLikedThereCheck @Inject constructor(
             lastSyncedAt = playlistDao.spotifyLikedSongsLastSynced(),
             completeAt = likedSongsFetch.completeAt(),
             inLikedSongs = playlistDao.isInSpotifyLikedSongs(track.id, track.spotifyUri),
-            mirrorsRemovals = syncPreferencesManager.spotifySyncMode.first() == SyncMode.REFRESH,
+            mirrorsRemovals = spotifySyncModeProvider.spotifySyncMode.first() == SyncMode.REFRESH,
             now = System.currentTimeMillis(),
         )
     }

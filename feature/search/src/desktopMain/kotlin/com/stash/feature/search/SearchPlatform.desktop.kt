@@ -18,6 +18,7 @@ val LocalSearchViewModel = staticCompositionLocalOf<SearchViewModel?> { null }
 val LocalArtistProfileViewModel = staticCompositionLocalOf<ArtistProfileViewModel?> { null }
 val LocalAlbumDiscoveryViewModel = staticCompositionLocalOf<AlbumDiscoveryViewModel?> { null }
 val LocalMoodBrowseViewModel = staticCompositionLocalOf<MoodBrowseViewModel?> { null }
+val LocalMoodViewModel = staticCompositionLocalOf<MoodViewModel?> { null }
 
 @Composable
 actual fun searchViewModel(): SearchViewModel =
@@ -34,6 +35,10 @@ actual fun albumDiscoveryViewModel(): AlbumDiscoveryViewModel =
 @Composable
 actual fun moodBrowseViewModel(): MoodBrowseViewModel =
     LocalMoodBrowseViewModel.current ?: DesktopEmptyMoodBrowseViewModel
+
+@Composable
+actual fun moodViewModel(): MoodViewModel =
+    LocalMoodViewModel.current ?: error("LocalMoodViewModel not provided")
 
 @Composable
 actual fun rememberSocialPainter(kind: String): Painter? = null

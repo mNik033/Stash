@@ -1,15 +1,11 @@
 package com.stash.core.data.social
 
-import android.content.Context
-import android.util.Log
 import androidx.datastore.core.DataStore
-import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.stringPreferencesKey
-import androidx.datastore.preferences.preferencesDataStore
-import dagger.hilt.android.qualifiers.ApplicationContext
+import com.stash.core.common.Log
 import java.io.IOException
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -19,15 +15,6 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
-
-/**
- * The like-mirroring file: the outbox ([LikeOutbox]) and the likes a service already had ([LikeOwnership]). Its own file, so a
- * corrupt outbox can never take the switches in `like_preferences` with it. One instance per process (DataStore's rule).
- */
-internal val Context.likeMirrorDataStore: DataStore<Preferences> by preferencesDataStore(
-    name = "like_mirror",
-    corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() },
-)
 
 /**
  * One like or unlike still to be sent to one service.
@@ -71,7 +58,7 @@ interface LikeOutboxStorage {
 @Singleton
 class LikeOutbox internal constructor(private val storage: LikeOutboxStorage) {
 
-    @Inject constructor(@ApplicationContext context: Context) : this(DataStoreLikeOutboxStorage(context.likeMirrorDataStore))
+    @Inject constructor(provider: LikeMirrorDataStoreProvider) : this(DataStoreLikeOutboxStorage(provider.dataStore))
 
     /** Everything waiting, oldest first. */
     val ops: Flow<List<LikeOutboxOp>> = storage.state.map { it.ops }

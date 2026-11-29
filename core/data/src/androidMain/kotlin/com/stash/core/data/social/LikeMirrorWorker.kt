@@ -62,18 +62,6 @@ class LikeMirrorWorker @AssistedInject constructor(
     }
 }
 
-/** How the coordinator reaches WorkManager and the network: a seam, so its tests decide what is online. */
-interface LikeMirrorScheduler {
-    /** Queues the worker after [delayMs], needing a connection; one already waiting or running is kept. */
-    fun schedule(delayMs: Long = 0L)
-
-    /** Whether a connection that reaches the internet is up now (WorkManager's own `CONNECTED`). */
-    fun online(): Boolean
-
-    /** Calls [onBack] each time such a connection comes up, for the app's lifetime. */
-    fun watchConnectivity(onBack: () -> Unit)
-}
-
 @Singleton
 class WorkManagerLikeMirrorScheduler @Inject constructor(
     @ApplicationContext private val context: Context,

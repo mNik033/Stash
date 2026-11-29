@@ -49,7 +49,7 @@ class SyncPreferencesManager @Inject constructor(
     // Only for anyAccumulate(): which accounts' modes count for deleting downloads.
     private val tokenManager: TokenManager,
     private val playlistDao: PlaylistDao,
-) {
+) : SpotifySyncModeProvider {
     private object Keys {
         val SYNC_HOUR = intPreferencesKey("sync_hour")
         val SYNC_MINUTE = intPreferencesKey("sync_minute")
@@ -91,7 +91,7 @@ class SyncPreferencesManager @Inject constructor(
      * [SyncPreferences] combine. Migrates the legacy global `sync_mode`
      * value if the Spotify-specific key isn't set yet.
      */
-    val spotifySyncMode: Flow<SyncMode> =
+    override val spotifySyncMode: Flow<SyncMode> =
         context.syncPrefsDataStore.data.map { resolveSpotifyMode(it) }
 
     /** Reactive stream of YouTube's sync mode. Defaults to ACCUMULATE. */

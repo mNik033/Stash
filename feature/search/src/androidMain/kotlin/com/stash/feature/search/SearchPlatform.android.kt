@@ -26,6 +26,9 @@ actual fun albumDiscoveryViewModel(): AlbumDiscoveryViewModel = hiltViewModel<An
 @Composable
 actual fun moodBrowseViewModel(): MoodBrowseViewModel = hiltViewModel<AndroidMoodBrowseViewModel>()
 
+@Composable
+actual fun moodViewModel(): MoodViewModel = hiltViewModel<AndroidMoodViewModel>()
+
 @DrawableRes
 fun socialIconFor(kind: String): Int? = when (kind.lowercase()) {
     "instagram" -> R.drawable.ic_social_instagram

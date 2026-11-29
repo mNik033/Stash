@@ -1,5 +1,6 @@
 package com.stash.feature.library.allsongs
 
+import com.stash.core.data.audio.DesktopAudioTagReader
 import com.stash.core.data.db.dao.ScannedSongDao
 import com.stash.core.data.db.entity.ScanFolderEntity
 import com.stash.core.data.db.entity.ScannedSongEntity
@@ -14,6 +15,7 @@ import kotlinx.coroutines.withContext
 class DesktopAllSongsScanner @Inject constructor(
     private val dao: ScannedSongDao,
     private val covers: ScannedCoverStore,
+    private val tagReader: DesktopAudioTagReader,
 ) : AllSongsScanner {
 
     private fun fileFromUri(uri: String): File {
@@ -60,7 +62,7 @@ class DesktopAllSongsScanner @Inject constructor(
         if (!root.exists() || !root.isDirectory) {
             return@withContext ScanResult(0, 0, 0, incomplete = true)
         }
-        val audioExts = setOf("mp3", "flac", "m4a", "aac", "ogg", "wav", "opus")
+        val audioExts = setOf("mp3", "flac", "m4a", "aac", "ogg", "wav", "opus", "alac", "wma")
         val files = root.walkTopDown().filter { it.isFile && it.extension.lowercase() in audioExts }.toList()
 
         val listed = files.map { f ->
@@ -78,22 +80,46 @@ class DesktopAllSongsScanner @Inject constructor(
         plan.gone.chunked(500).forEach { dao.deleteByUris(folder.id, it) }
 
         val now = System.currentTimeMillis()
-        val newEntities = plan.fresh.map { f ->
+        val freshEntities = plan.fresh.map { f ->
+            val diskFile = fileFromUri(f.uri)
+            val tags = tagReader.read(diskFile, unknownArtist = SCANNED_UNKNOWN_ARTIST)
+            val artName = covers.save(tags.artworkBytes)
             ScannedSongEntity(
                 folderId = folder.id,
                 uri = f.uri,
-                title = f.name.substringBeforeLast('.'),
-                artist = SCANNED_UNKNOWN_ARTIST,
-                album = "",
-                durationMs = 0L,
-                fileFormat = f.ext,
+                title = tags.title,
+                artist = tags.artist,
+                album = tags.album,
+                durationMs = tags.durationMs,
+                fileFormat = tags.format.ifBlank { f.ext },
                 fileSizeBytes = f.size,
                 lastModified = f.lastModified,
                 dateAdded = now,
-                albumArtPath = null,
+                albumArtPath = artName,
             )
         }
-        newEntities.chunked(100).forEach { dao.insertSongs(it) }
+        freshEntities.chunked(100).forEach { dao.insertSongs(it) }
+
+        val updatedEntities = plan.changed.map { (stamp, f) ->
+            val diskFile = fileFromUri(f.uri)
+            val tags = tagReader.read(diskFile, unknownArtist = SCANNED_UNKNOWN_ARTIST)
+            val artName = covers.save(tags.artworkBytes)
+            ScannedSongEntity(
+                id = stamp.id,
+                folderId = folder.id,
+                uri = f.uri,
+                title = tags.title,
+                artist = tags.artist,
+                album = tags.album,
+                durationMs = tags.durationMs,
+                fileFormat = tags.format.ifBlank { f.ext },
+                fileSizeBytes = f.size,
+                lastModified = f.lastModified,
+                dateAdded = stamp.dateAdded,
+                albumArtPath = artName,
+            )
+        }
+        updatedEntities.chunked(100).forEach { dao.updateSongs(it) }
 
         sweepArt()
         ScanResult(added = plan.fresh.size, updated = plan.changed.size, removed = plan.gone.size, incomplete = false)

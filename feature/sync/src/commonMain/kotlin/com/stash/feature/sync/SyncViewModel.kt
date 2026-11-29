@@ -51,4 +51,8 @@ expect open class SyncViewModel : ViewModel {
     fun onPlayPlaylist(playlistId: Long, name: String)
     fun onArrivalChosen(streamEverything: Boolean)
     fun onArrivalDismissed()
+    fun onSaveAll(playlistIds: List<Long>)
+    fun onSavePlaylist(playlistId: Long, save: Boolean)
+    fun onSetStack(playlistId: Long, on: Boolean)
+    fun onSetInLibrary(playlistId: Long, inLibrary: Boolean)
 }

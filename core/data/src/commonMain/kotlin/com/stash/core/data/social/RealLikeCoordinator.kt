@@ -75,7 +75,7 @@ class RealLikeCoordinator internal constructor(
         trackDao: TrackDao,
         crossPlatformResolver: CrossPlatformLikeResolver,
         outbox: LikeOutbox,
-        scheduler: WorkManagerLikeMirrorScheduler,
+        scheduler: LikeMirrorScheduler,
     ) : this(
         stashLikedRepository,
         likePreferences,

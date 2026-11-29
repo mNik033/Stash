@@ -66,6 +66,8 @@ interface DesktopComponent {
     fun libraryViewModel(): LibraryViewModel
     fun allSongsViewModel(): AllSongsViewModel
     fun searchViewModel(): SearchViewModel
+    fun moodBrowseViewModel(): com.stash.feature.search.MoodBrowseViewModel
+    fun moodsRepository(): com.stash.core.data.home.MoodsRepository
     fun syncViewModel(): SyncViewModel
     fun downloadManagementViewModel(): com.stash.feature.sync.DownloadManagementViewModel
     fun failedDownloadsViewModel(): com.stash.feature.sync.FailedDownloadsViewModel
@@ -102,6 +104,19 @@ interface DesktopComponent {
             recipeDao = database().stashMixRecipeDao(),
             musicRepository = musicRepository(),
             mixWorkerScheduler = mixWorkerScheduler(),
+        )
+
+    fun moodViewModel(params: String, title: String): com.stash.feature.search.MoodViewModel =
+        com.stash.feature.search.MoodViewModel(
+            savedStateHandle = androidx.lifecycle.SavedStateHandle(
+                mapOf(
+                    com.stash.feature.search.MoodViewModel.ARG_PARAMS to params,
+                    com.stash.feature.search.MoodViewModel.ARG_TITLE to title,
+                ),
+            ),
+            moods = moodsRepository(),
+            streamingPreference = streamingPreference(),
+            playerRepository = playerRepository(),
         )
 
     @Component.Factory

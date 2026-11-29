@@ -175,7 +175,21 @@ object DesktopDatabaseModule {
 
     @Provides
     @Singleton
-    fun provideLikeCoordinator(impl: com.stash.core.data.social.DesktopLikeCoordinator): com.stash.core.data.social.LikeCoordinator = impl
+    fun provideSpotifySyncModeProvider(
+        impl: com.stash.core.data.sync.DesktopSyncPreferences,
+    ): com.stash.core.data.sync.SpotifySyncModeProvider = impl
+
+    @Provides
+    @Singleton
+    fun provideLikeMirrorScheduler(
+        impl: com.stash.core.data.social.DesktopLikeMirrorScheduler,
+    ): com.stash.core.data.social.LikeMirrorScheduler = impl
+
+    @Provides
+    @Singleton
+    fun provideLikeCoordinator(
+        impl: com.stash.core.data.social.RealLikeCoordinator,
+    ): com.stash.core.data.social.LikeCoordinator = impl
 
     @Provides
     @Singleton

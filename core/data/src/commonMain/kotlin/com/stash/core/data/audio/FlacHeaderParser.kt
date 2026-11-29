@@ -25,7 +25,7 @@ object FlacHeaderParser {
                 if (header[0] != 'f'.code.toByte() ||
                     header[1] != 'L'.code.toByte() ||
                     header[2] != 'a'.code.toByte() ||
-                    header[3] != 'c'.code.toByte()
+                    header[3] != 'C'.code.toByte()
                 ) return null
 
                 // Bytes 18, 19, 20 (high 4 bits): sample rate (20 bits)

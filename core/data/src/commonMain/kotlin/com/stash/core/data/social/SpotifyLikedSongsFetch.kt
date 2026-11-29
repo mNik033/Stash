@@ -1,11 +1,9 @@
 package com.stash.core.data.social
 
-import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.longPreferencesKey
-import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.flow.first
@@ -19,7 +17,7 @@ import kotlinx.coroutines.flow.first
 @Singleton
 class SpotifyLikedSongsFetch internal constructor(private val store: DataStore<Preferences>) {
 
-    @Inject constructor(@ApplicationContext context: Context) : this(context.likeMirrorDataStore)
+    @Inject constructor(provider: LikeMirrorDataStoreProvider) : this(provider.dataStore)
 
     /** A fetch of Spotify Liked Songs landed at [at]; [complete] when every song came (not partial, not an empty failure). */
     suspend fun fetched(complete: Boolean, at: Long) {

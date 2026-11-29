@@ -27,12 +27,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.stash.core.ui.components.AlbumSquareCard
 import com.stash.core.ui.components.SectionHeader
@@ -54,7 +52,7 @@ import com.stash.data.ytmusic.model.MoodShelf
 fun MoodScreen(
     onBack: () -> Unit,
     onOpenAlbum: (AlbumSummary) -> Unit,
-    viewModel: MoodViewModel = hiltViewModel(),
+    viewModel: MoodViewModel = moodViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     Scaffold(
@@ -63,7 +61,7 @@ fun MoodScreen(
                 title = { Text(state.title) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.mood_back))
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
                     }
                 },
             )
@@ -73,7 +71,7 @@ fun MoodScreen(
             when {
                 // Everything here streams: Offline keeps the page closed and says how to open it
                 state.offline -> Text(
-                    text = stringResource(R.string.mood_offline),
+                    text = "Turn on Stream only to browse moods and genres.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,
@@ -85,16 +83,16 @@ fun MoodScreen(
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     Text(
-                        text = stringResource(R.string.mood_load_failed),
+                        text = "Couldn't load this page. Check your connection and try again.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center,
                     )
                     Spacer(Modifier.height(12.dp))
-                    TextButton(onClick = viewModel::retry) { Text(stringResource(R.string.mood_retry)) }
+                    TextButton(onClick = viewModel::retry) { Text("Try again") }
                 }
                 state.shelves.isEmpty() -> Text(
-                    text = stringResource(R.string.mood_empty),
+                    text = "Nothing here right now.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.align(Alignment.Center).padding(32.dp),
@@ -131,7 +129,7 @@ private fun MoodShelfRow(
     ) {
         // A row holds one kind; the keys are prefixed all the same, so a video id can never meet a playlist id
         itemsIndexed(shelf.songs, key = { _, song -> "song_${song.videoId}" }) { index, song ->
-            val description = stringResource(R.string.mood_song_card, song.title, song.artist)
+            val description = "${song.title} by ${song.artist}"
             AlbumSquareCard(
                 title = song.title,
                 artist = song.artist,

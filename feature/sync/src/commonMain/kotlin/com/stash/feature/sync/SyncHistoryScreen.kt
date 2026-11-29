@@ -27,11 +27,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.compose.ui.res.pluralStringResource
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
-import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.stash.core.ui.components.GlassCard
 import com.stash.core.ui.components.bottomChromePadding
@@ -53,7 +50,7 @@ fun SyncHistoryScreen(
     onNavigateToBlockedSongs: () -> Unit,
     onNavigateToDownloads: () -> Unit,
     onManageSource: (SyncSource) -> Unit,
-    viewModel: SyncViewModel = hiltViewModel(),
+    viewModel: SyncViewModel = syncViewModel(),
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val blockedCount by viewModel.blockedCount.collectAsStateWithLifecycle()

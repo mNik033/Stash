@@ -1,12 +1,10 @@
 package com.stash.core.data.social
 
-import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
-import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.flow.first
@@ -23,7 +21,7 @@ import kotlinx.coroutines.flow.first
 @Singleton
 class LikeOwnership internal constructor(private val store: DataStore<Preferences>) {
 
-    @Inject constructor(@ApplicationContext context: Context) : this(context.likeMirrorDataStore)
+    @Inject constructor(provider: LikeMirrorDataStoreProvider) : this(provider.dataStore)
 
     suspend fun markLikedByService(destination: Destination, trackId: Long) {
         store.edit { it[KEY] = it[KEY].orEmpty() + entry(destination, trackId) }

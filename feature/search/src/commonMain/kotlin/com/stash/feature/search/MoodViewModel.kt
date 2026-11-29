@@ -12,7 +12,6 @@ import com.stash.core.model.PlaybackSource
 import com.stash.core.model.Track
 import com.stash.data.ytmusic.model.MoodShelf
 import com.stash.data.ytmusic.model.TrackSummary
-import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -41,8 +40,7 @@ data class MoodUiState(
  * Follows the Online/Offline switch like Search's grid: Offline it reads nothing and says so (it's reachable from the
  * back stack after the switch), and turning Online back on loads it.
  */
-@HiltViewModel
-class MoodViewModel @Inject constructor(
+open class MoodViewModel @Inject constructor(
     savedStateHandle: SavedStateHandle,
     private val moods: MoodsRepository,
     streamingPreference: StreamingPreference,

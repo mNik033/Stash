@@ -92,6 +92,18 @@ abstract class RepositoryModule {
 
     @Binds
     @Singleton
+    abstract fun bindSpotifySyncModeProvider(
+        impl: com.stash.core.data.sync.SyncPreferencesManager,
+    ): com.stash.core.data.sync.SpotifySyncModeProvider
+
+    @Binds
+    @Singleton
+    abstract fun bindLikeMirrorScheduler(
+        impl: com.stash.core.data.social.WorkManagerLikeMirrorScheduler,
+    ): com.stash.core.data.social.LikeMirrorScheduler
+
+    @Binds
+    @Singleton
     abstract fun bindSharePreference(impl: AndroidSharePreference): SharePreference
 
     @Binds

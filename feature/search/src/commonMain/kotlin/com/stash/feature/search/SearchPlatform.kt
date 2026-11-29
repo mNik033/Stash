@@ -16,6 +16,9 @@ expect fun albumDiscoveryViewModel(): AlbumDiscoveryViewModel
 expect fun moodBrowseViewModel(): MoodBrowseViewModel
 
 @Composable
+expect fun moodViewModel(): MoodViewModel
+
+@Composable
 expect fun rememberSocialPainter(kind: String): Painter?
 
 @Composable

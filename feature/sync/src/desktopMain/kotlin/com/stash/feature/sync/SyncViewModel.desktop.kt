@@ -14,11 +14,16 @@ import com.stash.core.data.mix.LastFmRecommendationState
 import com.stash.core.data.prefs.StreamingPreference
 import com.stash.core.data.repository.MusicRepository
 import com.stash.core.data.sync.AuthExpiryState
+import com.stash.core.data.sync.DesktopSyncOrchestrator
+import com.stash.core.data.sync.DesktopSyncPreferences
 import com.stash.core.data.sync.DownloadQueueTrigger
 import com.stash.core.data.sync.SyncLog
 import com.stash.core.data.sync.SyncStateManager
 import com.stash.core.data.sync.toDisplayStatus
+import com.stash.core.media.PlayerRepository
+import com.stash.core.model.DownloadStatus
 import com.stash.core.model.MusicSource
+import com.stash.core.model.PlaybackSource
 import com.stash.core.model.SyncDisplayStatus
 import kotlinx.coroutines.flow.distinctUntilChanged
 import com.stash.core.model.SyncMode
@@ -46,13 +51,26 @@ actual open class SyncViewModel(
     private val downloadQueueTrigger: DownloadQueueTrigger? = null,
     private val blocklistGuard: BlocklistGuard? = null,
     private val syncStateManager: SyncStateManager? = null,
+    private val syncOrchestrator: DesktopSyncOrchestrator? = null,
+    private val syncPreferences: DesktopSyncPreferences? = null,
+    private val syncLog: SyncLog? = null,
+    private val playerRepository: PlayerRepository? = null,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(SyncUiState())
     actual val uiState: StateFlow<SyncUiState> = _uiState.asStateFlow()
 
     actual val downloadsSummary: StateFlow<DownloadsSummary> =
-        MutableStateFlow(DownloadsSummary())
+        downloadQueueDao?.observeActiveDownloadRows()?.map { rows ->
+            DownloadsSummary(
+                downloading = rows.count { it.status == DownloadStatus.IN_PROGRESS },
+                waiting = rows.count { it.status == DownloadStatus.PENDING || it.status == DownloadStatus.WAITING_FOR_LOSSLESS },
+            )
+        }?.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = DownloadsSummary(),
+        ) ?: MutableStateFlow(DownloadsSummary())
 
     actual val blockedCount: StateFlow<Int> =
         blocklistGuard?.observeCount()?.stateIn(
@@ -83,7 +101,8 @@ actual open class SyncViewModel(
             initialValue = null,
         ) ?: MutableStateFlow(null)
 
-    actual val syncLogLines: StateFlow<List<SyncLog.Line>> = MutableStateFlow(emptyList())
+    actual val syncLogLines: StateFlow<List<SyncLog.Line>> =
+        syncLog?.lines ?: MutableStateFlow(emptyList())
 
     private val _undoInProgress = MutableStateFlow(false)
     actual val undoInProgress: StateFlow<Boolean> = _undoInProgress.asStateFlow()
@@ -105,11 +124,36 @@ actual open class SyncViewModel(
 
     init {
         observeAuth()
+        observeSyncSettings()
         observeHistory()
         observeLastSync()
         observePlaylists()
         observeCounts()
         observeSyncStatusCard()
+    }
+
+    private fun observeSyncSettings() {
+        val prefs = syncPreferences ?: return
+        viewModelScope.launch {
+            prefs.settings.collect { s ->
+                _uiState.update {
+                    it.copy(
+                        syncPreferences = it.syncPreferences.copy(
+                            autoSyncEnabled = s.autoSyncEnabled,
+                            wifiOnly = s.wifiOnly,
+                            syncHour = s.syncHour,
+                            syncMinute = s.syncMinute,
+                        ),
+                        syncDays = s.syncDays,
+                        spotifySyncMode = s.spotifySyncMode,
+                        youtubeSyncMode = s.youtubeSyncMode,
+                        youtubeLikedStudioOnly = s.youtubeLikedStudioOnly,
+                        discoverAutoMixes = s.discoverAutoMixes,
+                        syncSpotifySavedAlbums = s.syncSpotifySavedAlbums,
+                    )
+                }
+            }
+        }
     }
 
     private fun observeAuth() {
@@ -287,7 +331,7 @@ actual open class SyncViewModel(
         }
     }
 
-    actual fun syncLogAsText(): String = ""
+    actual fun syncLogAsText(): String = syncLog?.asPlainText().orEmpty()
 
     actual fun onUndoLastSync() {
         if (syncUndoDao == null) return
@@ -320,44 +364,76 @@ actual open class SyncViewModel(
     }
 
     actual fun onSyncNow() {
-        viewModelScope.launch {
-            downloadQueueTrigger?.triggerDrain()
-            val streamOnly = streamingPreference?.enabled?.first() ?: true
-            if (!streamOnly) {
-                musicRepository?.queueKeptPlaylists()
+        if (syncOrchestrator != null) {
+            syncOrchestrator.startManualSync()
+        } else {
+            viewModelScope.launch {
                 downloadQueueTrigger?.triggerDrain()
+                val streamOnly = streamingPreference?.enabled?.first() ?: true
+                if (!streamOnly) {
+                    musicRepository?.queueKeptPlaylists()
+                    downloadQueueTrigger?.triggerDrain()
+                }
             }
         }
     }
 
     actual fun onStopSync() {
-        // Desktop queue processor drains on IO; triggering no-op or drain cancel
+        syncOrchestrator?.cancel()
     }
 
-    actual fun onSetSyncTime(hour: Int, minute: Int) {}
-    actual fun onToggleAutoSync() {}
-    actual fun onToggleWifiOnly() {}
+    actual fun onSetSyncTime(hour: Int, minute: Int) {
+        viewModelScope.launch { syncPreferences?.setSyncTime(hour, minute) }
+    }
+    actual fun onToggleAutoSync() {
+        viewModelScope.launch {
+            val next = !_uiState.value.syncPreferences.autoSyncEnabled
+            syncPreferences?.setAutoSyncEnabled(next)
+        }
+    }
+    actual fun onToggleWifiOnly() {
+        viewModelScope.launch {
+            val next = !_uiState.value.syncPreferences.wifiOnly
+            syncPreferences?.setWifiOnly(next)
+        }
+    }
     actual fun onSpotifySyncModeChanged(mode: SyncMode) {
-        _uiState.update { it.copy(spotifySyncMode = mode) }
+        viewModelScope.launch { syncPreferences?.setSpotifySyncMode(mode) }
     }
     actual fun onYoutubeSyncModeChanged(mode: SyncMode) {
-        _uiState.update { it.copy(youtubeSyncMode = mode) }
+        viewModelScope.launch { syncPreferences?.setYoutubeSyncMode(mode) }
     }
-    actual fun onRequestSpotifyRefresh() {}
-    actual fun onRequestYoutubeRefresh() {}
-    actual fun confirmRefreshMode() {}
-    actual fun cancelRefreshMode() {}
+    actual fun onRequestSpotifyRefresh() {
+        _uiState.update { it.copy(pendingRefreshSource = MusicSource.SPOTIFY) }
+    }
+    actual fun onRequestYoutubeRefresh() {
+        _uiState.update { it.copy(pendingRefreshSource = MusicSource.YOUTUBE) }
+    }
+    actual fun confirmRefreshMode() {
+        val target = _uiState.value.pendingRefreshSource
+        _uiState.update { it.copy(pendingRefreshSource = null) }
+        viewModelScope.launch {
+            when (target) {
+                MusicSource.SPOTIFY -> syncPreferences?.setSpotifySyncMode(SyncMode.REFRESH)
+                MusicSource.YOUTUBE -> syncPreferences?.setYoutubeSyncMode(SyncMode.REFRESH)
+                else -> Unit
+            }
+        }
+    }
+    actual fun cancelRefreshMode() {
+        _uiState.update { it.copy(pendingRefreshSource = null) }
+    }
     actual fun onYoutubeLikedStudioOnlyChanged(enabled: Boolean) {
-        _uiState.update { it.copy(youtubeLikedStudioOnly = enabled) }
+        viewModelScope.launch { syncPreferences?.setYoutubeLikedStudioOnly(enabled) }
     }
     actual fun onDiscoverAutoMixesChanged(enabled: Boolean) {
-        _uiState.update { it.copy(discoverAutoMixes = enabled) }
+        viewModelScope.launch { syncPreferences?.setDiscoverAutoMixes(enabled) }
     }
     actual fun onSyncSpotifySavedAlbumsChanged(enabled: Boolean) {
-        _uiState.update { it.copy(syncSpotifySavedAlbums = enabled) }
+        viewModelScope.launch { syncPreferences?.setSyncSpotifySavedAlbums(enabled) }
     }
     actual fun onSyncDaysChanged(bitmask: Int) {
-        _uiState.update { it.copy(syncDays = bitmask) }
+        viewModelScope.launch { syncPreferences?.setSyncDays(bitmask) }
     }
     actual fun onLastFmRecommendationsToggled(enabled: Boolean) {}
 
@@ -406,6 +482,43 @@ actual open class SyncViewModel(
     }
 
     actual fun onPlayPlaylist(playlistId: Long, name: String) {
-        // Desktop handles playback through desktop player
+        val repo = musicRepository ?: return
+        val player = playerRepository ?: return
+        viewModelScope.launch {
+            val tracks = repo.getShownTracksByPlaylist(playlistId).first()
+            if (tracks.isNotEmpty()) {
+                player.setQueue(tracks, 0, PlaybackSource.Playlist(playlistId, name))
+            }
+        }
+    }
+
+    actual fun onSaveAll(playlistIds: List<Long>) {
+        if (playlistIds.isEmpty()) return
+        viewModelScope.launch {
+            for (id in playlistIds) {
+                playlistDao?.setUserHidden(id, false)
+                musicRepository?.setPlaylistDownload(id, true)
+            }
+        }
+    }
+
+    actual fun onSavePlaylist(playlistId: Long, save: Boolean) {
+        viewModelScope.launch {
+            if (save) playlistDao?.setUserHidden(playlistId, false)
+            musicRepository?.setPlaylistDownload(playlistId, save)
+        }
+    }
+
+    actual fun onSetStack(playlistId: Long, on: Boolean) {
+        viewModelScope.launch { playlistDao?.setStackSongs(playlistId, on) }
+    }
+
+    actual fun onSetInLibrary(playlistId: Long, inLibrary: Boolean) {
+        viewModelScope.launch {
+            if (!inLibrary) {
+                musicRepository?.setPlaylistDownload(playlistId, false)
+            }
+            playlistDao?.setUserHidden(playlistId, !inLibrary)
+        }
     }
 }

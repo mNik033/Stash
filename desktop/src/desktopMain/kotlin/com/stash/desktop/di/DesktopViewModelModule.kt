@@ -138,6 +138,10 @@ object DesktopViewModelModule {
         downloadQueueTrigger: DownloadQueueTrigger,
         blocklistGuard: BlocklistGuard,
         syncStateManager: com.stash.core.data.sync.SyncStateManager,
+        syncOrchestrator: com.stash.core.data.sync.DesktopSyncOrchestrator,
+        syncPreferences: com.stash.core.data.sync.DesktopSyncPreferences,
+        syncLog: com.stash.core.data.sync.SyncLog,
+        playerRepository: PlayerRepository,
     ): SyncViewModel = SyncViewModel(
         tokenManager = tokenManager,
         streamingPreference = streamingPreference,
@@ -150,6 +154,24 @@ object DesktopViewModelModule {
         downloadQueueTrigger = downloadQueueTrigger,
         blocklistGuard = blocklistGuard,
         syncStateManager = syncStateManager,
+        syncOrchestrator = syncOrchestrator,
+        syncPreferences = syncPreferences,
+        syncLog = syncLog,
+        playerRepository = playerRepository,
+    )
+
+    @Provides
+    @Singleton
+    fun provideMoodBrowseViewModel(
+        moods: com.stash.core.data.home.MoodsRepository,
+        streamingPreference: StreamingPreference,
+        connectivity: com.stash.core.media.streaming.ConnectivityMonitor,
+        homeSections: com.stash.core.data.prefs.HomeSectionsPreference,
+    ): com.stash.feature.search.MoodBrowseViewModel = com.stash.feature.search.DefaultMoodBrowseViewModel(
+        moods = moods,
+        streamingPreference = streamingPreference,
+        connectivity = connectivity,
+        homeSections = homeSections,
     )
 
     @Provides
@@ -184,9 +206,36 @@ object DesktopViewModelModule {
     fun provideFailedMatchesViewModel(
         musicRepository: MusicRepository,
         database: StashDatabase,
+        searchExecutor: com.stash.data.download.matching.HybridSearchExecutor,
+        albumMatchExecutor: com.stash.data.download.matching.AlbumMatchExecutor,
+        downloadExecutor: com.stash.data.download.DownloadExecutor,
+        fileOrganizer: com.stash.data.download.files.FileOrganizer,
+        qualityPrefs: com.stash.data.download.prefs.QualityPreferencesManager,
+        blocklistGuard: BlocklistGuard,
+        localFileOps: com.stash.core.data.files.LocalFileOps,
+        trackIdentityEvents: com.stash.core.data.sync.TrackIdentityEvents,
+        audioExtractor: com.stash.core.data.audio.AudioDurationExtractor,
+        metadataEmbedder: com.stash.data.download.files.MetadataEmbedder,
+        albumArtCache: com.stash.data.download.files.AlbumArtCache,
+        ytMusicApi: YTMusicApiClient,
+        playerRepository: PlayerRepository,
     ): FailedMatchesViewModel = FailedMatchesViewModel(
         musicRepository = musicRepository,
         trackDao = database.trackDao(),
+        downloadQueueDao = database.downloadQueueDao(),
+        searchExecutor = searchExecutor,
+        albumMatchExecutor = albumMatchExecutor,
+        downloadExecutor = downloadExecutor,
+        fileOrganizer = fileOrganizer,
+        qualityPrefs = qualityPrefs,
+        blocklistGuard = blocklistGuard,
+        localFileOps = localFileOps,
+        trackIdentityEvents = trackIdentityEvents,
+        audioExtractor = audioExtractor,
+        metadataEmbedder = metadataEmbedder,
+        albumArtCache = albumArtCache,
+        ytMusicApi = ytMusicApi,
+        playerRepository = playerRepository,
     )
 
     @Provides
