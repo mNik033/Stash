@@ -119,10 +119,11 @@ class MpvPlaybackEngine @Inject constructor() : PlaybackEngine, Closeable {
         return File(cleanPath).exists()
     }
 
-    override fun play(item: PlayableItem, playWhenReady: Boolean) {
+    override fun play(item: PlayableItem, playWhenReady: Boolean, startPositionMs: Long) {
         stopPoller()
         _currentItem = item
-        _currentPositionMs = 0L
+        val safeStartMs = startPositionMs.coerceAtLeast(0L)
+        _currentPositionMs = safeStartMs
         _durationMs = item.durationMs
         _audioFormat.value = null
 
@@ -151,6 +152,7 @@ class MpvPlaybackEngine @Inject constructor() : PlaybackEngine, Closeable {
             val titleStr = if (item.artist.isNotBlank()) "${item.title} - ${item.artist}" else item.title
             lib.mpv_set_property_string(h, "force-media-title", titleStr)
             lib.mpv_set_property_string(h, "title", titleStr)
+            lib.mpv_set_property_string(h, "start", if (safeStartMs > 0L) (safeStartMs / 1000.0).toString() else "0")
             lib.mpv_set_property_string(h, "pause", if (playWhenReady) "no" else "yes")
             lib.mpv_command(h, arrayOf("loadfile", cleanUri, "replace", null))
         }

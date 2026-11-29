@@ -9,7 +9,12 @@ import com.stash.core.common.Log
 import com.stash.core.common.platform.AppPaths
 import com.stash.core.data.db.dao.DownloadQueueDao
 import com.stash.core.data.db.dao.TrackDao
+import com.stash.core.data.discord.DiscordRpcCoordinator
+import com.stash.core.data.lastfm.LastFmScrobbler
+import com.stash.core.data.listen.ListenSinkCoordinator
 import com.stash.core.data.repository.DesktopMusicRepository
+import com.stash.core.media.DesktopPlayerRepository
+import com.stash.core.media.listening.ListeningRecorder
 import com.stash.data.download.YtCookieFiles
 import com.stash.data.download.prefs.StreamingQualityPreferences
 import kotlinx.coroutines.flow.first
@@ -18,8 +23,8 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
- * Cold-start database, file, and download-queue recovery for Desktop, mirroring
- * Android's `StashApplication.onCreate` housekeeping sequence.
+ * Cold-start database, file, playback, and scrobbler startup routine for Desktop,
+ * mirroring Android's `StashApplication.onCreate` housekeeping sequence.
  *
  * Crucially, `resetStaleInProgress()` executes BEFORE `resumeWaitingDownloads()`
  * triggers the download queue drain, so any download left IN_PROGRESS when the
@@ -32,6 +37,11 @@ class DesktopStartupRecovery @Inject constructor(
     private val trackDao: TrackDao,
     private val musicRepository: DesktopMusicRepository,
     private val streamingQualityPreferences: StreamingQualityPreferences,
+    private val playerRepository: DesktopPlayerRepository,
+    private val listeningRecorder: ListeningRecorder,
+    private val lastFmScrobbler: LastFmScrobbler,
+    private val listenSinkCoordinator: ListenSinkCoordinator,
+    private val discordRpcCoordinator: DiscordRpcCoordinator,
 ) {
     private val migrationStore = PreferenceDataStoreFactory.create(
         corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() },
@@ -86,6 +96,21 @@ class DesktopStartupRecovery @Inject constructor(
         // 7. Seed Wi-Fi streaming tier from download quality tier on first run.
         runCatching { streamingQualityPreferences.migrateIfNeeded() }
             .onFailure { Log.w(TAG, "StreamingQualityPreferences migration failed", it) }
+
+        // 8. Start listening history recorder, Last.fm & ListenBrainz scrobblers, and Discord RPC.
+        runCatching { listeningRecorder.start() }
+            .onFailure { Log.w(TAG, "ListeningRecorder.start failed", it) }
+        runCatching { lastFmScrobbler.start() }
+            .onFailure { Log.w(TAG, "LastFmScrobbler.start failed", it) }
+        runCatching { listenSinkCoordinator.start() }
+            .onFailure { Log.w(TAG, "ListenSinkCoordinator.start failed", it) }
+        runCatching { discordRpcCoordinator.start() }
+            .onFailure { Log.w(TAG, "DiscordRpcCoordinator.start failed", it) }
+
+        // 9. Restore the last persisted playback queue & position (paused) so the mini-player
+        //    picks up where the user left off.
+        runCatching { playerRepository.loadRestoredQueue() }
+            .onFailure { Log.w(TAG, "loadRestoredQueue failed", it) }
     }
 
     companion object {

@@ -1,7 +1,6 @@
 package com.stash.core.media.listening
 
-import android.util.Log
-import androidx.annotation.VisibleForTesting
+import com.stash.core.common.Log
 import com.stash.core.data.db.dao.ListeningEventDao
 import com.stash.core.data.lastfm.LastFmScrobbler
 import com.stash.core.data.listen.Listen
@@ -81,7 +80,7 @@ import javax.inject.Singleton
  *     start counting when history is turned back on mid-song.
  */
 @Singleton
-class ListeningRecorder @VisibleForTesting internal constructor(
+class ListeningRecorder internal constructor(
     private val playerRepository: PlayerRepository,
     private val musicRepository: MusicRepository,
     private val listeningEventDao: ListeningEventDao,

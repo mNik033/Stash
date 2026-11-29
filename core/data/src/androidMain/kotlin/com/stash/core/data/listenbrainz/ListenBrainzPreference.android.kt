@@ -20,20 +20,13 @@ import kotlinx.coroutines.flow.map
 import javax.inject.Inject
 import javax.inject.Singleton
 
-/** Dedicated DataStore for the ListenBrainz connection — mirrors `lastfm_session`. */
 private val Context.listenBrainzDataStore: DataStore<Preferences> by preferencesDataStore(
     name = "listenbrainz",
     corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() },
 )
 
-/**
- * Stores the user's ListenBrainz token and, just as importantly, **when they
- * connected**.
- *
- * User token is encrypted at rest using [EncryptionManager].
- */
 @Singleton
-class ListenBrainzPreference @Inject constructor(
+actual class ListenBrainzPreference @Inject constructor(
     @ApplicationContext private val context: Context,
     private val encryption: EncryptionManager,
 ) {
@@ -44,36 +37,26 @@ class ListenBrainzPreference @Inject constructor(
     private val connectedAtKey = longPreferencesKey("connected_at_ms")
     private val nowPlayingKey = stringPreferencesKey("now_playing_enabled")
 
-    val token: Flow<String?> = context.listenBrainzDataStore.data.map { prefs ->
+    actual val token: Flow<String?> = context.listenBrainzDataStore.data.map { prefs ->
         prefs[tokenKey]?.takeIf { it.isNotBlank() }?.let { encryption.decryptString(it) }
     }
 
-    /** Null when never connected. */
-    val connectedAtMs: Flow<Long?> = context.listenBrainzDataStore.data.map { prefs ->
+    actual val connectedAtMs: Flow<Long?> = context.listenBrainzDataStore.data.map { prefs ->
         prefs[connectedAtKey]
     }
 
-    /** Users who want scrobbles but not a live "listening now" status. */
-    val nowPlayingEnabled: Flow<Boolean> = context.listenBrainzDataStore.data.map { prefs ->
+    actual val nowPlayingEnabled: Flow<Boolean> = context.listenBrainzDataStore.data.map { prefs ->
         prefs[nowPlayingKey] != "false"
     }
 
-    suspend fun tokenNow(): String? = runCatching { token.first() }.getOrNull()
+    actual suspend fun tokenNow(): String? = runCatching { token.first() }.getOrNull()
 
-    suspend fun connectedAtNow(): Long? = runCatching { connectedAtMs.first() }.getOrNull()
+    actual suspend fun connectedAtNow(): Long? = runCatching { connectedAtMs.first() }.getOrNull()
 
-    suspend fun nowPlayingEnabledNow(): Boolean =
+    actual suspend fun nowPlayingEnabledNow(): Boolean =
         runCatching { nowPlayingEnabled.first() }.getOrDefault(true)
 
-    /**
-     * Saves a validated token. [nowMs] becomes the cutoff, so only listens from
-     * this moment forward are ever submitted.
-     *
-     * Reconnecting with the same token does NOT move the cutoff forward — that
-     * would silently drop anything queued during an outage the user was
-     * reconnecting to fix.
-     */
-    suspend fun connect(token: String, nowMs: Long) {
+    actual suspend fun connect(token: String, nowMs: Long) {
         val trimmed = token.trim()
         val encrypted = encryption.encryptString(trimmed)
         context.listenBrainzDataStore.edit { prefs ->
@@ -85,14 +68,13 @@ class ListenBrainzPreference @Inject constructor(
         }
     }
 
-    suspend fun setNowPlayingEnabled(enabled: Boolean) {
+    actual suspend fun setNowPlayingEnabled(enabled: Boolean) {
         context.listenBrainzDataStore.edit { prefs ->
             prefs[nowPlayingKey] = enabled.toString()
         }
     }
 
-    /** Disconnects. The caller should also clear this target's submission rows. */
-    suspend fun clear() {
+    actual suspend fun clear() {
         context.listenBrainzDataStore.edit { prefs ->
             prefs.remove(tokenKey)
             prefs.remove(connectedAtKey)

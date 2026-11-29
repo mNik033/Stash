@@ -1,9 +1,49 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.kotlin.multiplatform)
     alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.compose.multiplatform)
     alias(libs.plugins.compose.compiler)
     alias(libs.plugins.ksp)
+}
+
+val localProps = Properties().apply {
+    val f = rootProject.file("local.properties")
+    if (f.exists()) f.inputStream().use { load(it) }
+}
+fun desktopProp(key: String, env: String): String =
+    localProps.getProperty(key) ?: System.getenv(env).orEmpty()
+
+val lastFmApiKey = desktopProp("lastfm.apiKey", "LASTFM_API_KEY")
+val lastFmApiSecret = desktopProp("lastfm.apiSecret", "LASTFM_API_SECRET")
+val lastFmExtraApiKeys = desktopProp("lastfm.extraApiKeys", "LASTFM_EXTRA_API_KEYS")
+val lastFmProxyUrl = desktopProp("lastfm.proxyUrl", "LASTFM_PROXY_URL")
+
+val generateDesktopLastFmConfig = tasks.register("generateDesktopLastFmConfig") {
+    val outputDir = layout.buildDirectory.dir("generated/lastFmConfig/kotlin")
+    outputs.dir(outputDir)
+    inputs.property("apiKey", lastFmApiKey)
+    inputs.property("apiSecret", lastFmApiSecret)
+    inputs.property("extraApiKeys", lastFmExtraApiKeys)
+    inputs.property("proxyUrl", lastFmProxyUrl)
+    doLast {
+        fun esc(s: String) = s.replace("\\", "\\\\").replace("\"", "\\\"")
+        val file = outputDir.get().file("com/stash/desktop/di/GeneratedLastFmConfig.kt").asFile
+        file.parentFile.mkdirs()
+        file.writeText(
+            """
+            package com.stash.desktop.di
+
+            internal object GeneratedLastFmConfig {
+                const val API_KEY = "${esc(lastFmApiKey)}"
+                const val API_SECRET = "${esc(lastFmApiSecret)}"
+                const val EXTRA_API_KEYS = "${esc(lastFmExtraApiKeys)}"
+                const val PROXY_URL = "${esc(lastFmProxyUrl)}"
+            }
+            """.trimIndent(),
+        )
+    }
 }
 
 kotlin {
@@ -15,6 +55,7 @@ kotlin {
 
     sourceSets {
         val desktopMain by getting {
+            kotlin.srcDir(generateDesktopLastFmConfig)
             dependencies {
                 implementation(project(":core:model"))
                 implementation(project(":core:common"))

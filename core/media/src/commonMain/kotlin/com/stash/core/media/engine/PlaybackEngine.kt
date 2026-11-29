@@ -41,8 +41,8 @@ interface PlaybackEngine {
     /** Currently loaded item, or null if idle. */
     val currentItem: PlayableItem?
 
-    /** Prepare and start playing [item]. */
-    fun play(item: PlayableItem, playWhenReady: Boolean = true)
+    /** Prepare and start playing [item], optionally seeking to [startPositionMs] on load. */
+    fun play(item: PlayableItem, playWhenReady: Boolean = true, startPositionMs: Long = 0L)
 
     /** Pause active playback. */
     fun pause()

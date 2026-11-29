@@ -1,14 +1,13 @@
 package com.stash.core.media.actions
 
-import com.stash.core.common.TrackCanonical
 import com.stash.core.data.db.dao.TrackDao
-import com.stash.core.data.db.entity.TrackEntity
 import com.stash.core.data.prefs.StreamingPreference
 import com.stash.core.data.radio.RadioSeed
 import com.stash.core.data.repository.MusicRepository
 import com.stash.core.media.PlayerRepository
 import com.stash.core.media.StreamRoutingResult
 import com.stash.core.media.preview.PreviewState
+import com.stash.core.model.DownloadStatus
 import com.stash.core.model.MusicSource
 import com.stash.core.model.Playlist
 import com.stash.core.model.RadioStartResult
@@ -16,6 +15,9 @@ import com.stash.core.model.Track
 import com.stash.core.model.TrackItem
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -23,11 +25,19 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.takeWhile
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
-import javax.inject.Singleton
 
+/**
+ * Unscoped per-ViewModel track action delegate for Desktop.
+ *
+ * Manages per-owner coroutine scope binding safely without leaking status observers
+ * or crashing if a previous owner's scope was cancelled.
+ */
 class DesktopTrackActionsDelegate @Inject constructor(
     private val playerRepository: PlayerRepository,
     private val musicRepository: MusicRepository,
@@ -58,20 +68,44 @@ class DesktopTrackActionsDelegate @Inject constructor(
     override val userPlaylists: Flow<List<Playlist>> =
         musicRepository.getUserCreatedPlaylists()
 
-    private var boundScope: CoroutineScope? = null
+    private val scopeLock = Any()
+    @Volatile private var boundScope: CoroutineScope? = null
+    @Volatile private var previewLoadJob: Job? = null
+    private val downloadObserverJobs = ConcurrentHashMap<String, Job>()
 
     override fun bindToScope(scope: CoroutineScope) {
-        boundScope = scope
+        synchronized(scopeLock) {
+            if (boundScope === scope) return
+            cancelTransientJobs()
+            boundScope = scope
+        }
     }
 
-    private fun scope(): CoroutineScope =
-        checkNotNull(boundScope) { "TrackActionsDelegate used before bindToScope" }
+    private fun activeScope(): CoroutineScope = synchronized(scopeLock) {
+        val current = boundScope
+        if (current != null && current.isActive) {
+            current
+        } else {
+            // Defensive fallback if an action fires after the previous screen disposed
+            // or before bindToScope: never crash or silently drop onto a cancelled scope.
+            CoroutineScope(SupervisorJob() + Dispatchers.Default).also { boundScope = it }
+        }
+    }
+
+    private fun cancelTransientJobs() {
+        previewLoadJob?.cancel()
+        previewLoadJob = null
+        _previewLoadingId.value = null
+        downloadObserverJobs.values.forEach { it.cancel() }
+        downloadObserverJobs.clear()
+    }
 
     override fun previewTrack(track: TrackItem) {
         val videoId = track.videoId
-        if (_previewLoadingId.value == videoId) return
+        if (_previewLoadingId.value == videoId && previewLoadJob?.isActive == true) return
+        previewLoadJob?.cancel()
         _previewLoadingId.value = videoId
-        scope().launch {
+        previewLoadJob = activeScope().launch {
             try {
                 val result = playerRepository.playFromStream(track)
                 when (result) {
@@ -87,12 +121,16 @@ class DesktopTrackActionsDelegate @Inject constructor(
                         _userMessages.emit("You're in Download mode. Switch to Stream only to play this.")
                 }
             } finally {
-                _previewLoadingId.value = null
+                if (_previewLoadingId.value == videoId) {
+                    _previewLoadingId.value = null
+                }
             }
         }
     }
 
     override fun stopPreview() {
+        previewLoadJob?.cancel()
+        previewLoadJob = null
         _previewLoadingId.value = null
     }
 
@@ -103,7 +141,7 @@ class DesktopTrackActionsDelegate @Inject constructor(
             _downloadingIds.update { it + key }
         }
 
-        scope().launch {
+        val job = activeScope().launch {
             try {
                 val trackId = ensureTrackPersisted(item)
                 if (trackId == null) {
@@ -114,33 +152,45 @@ class DesktopTrackActionsDelegate @Inject constructor(
                 val queued = musicRepository.queueDownload(trackId)
                 if (queued) {
                     _userMessages.tryEmit("Queued download: ${item.title}")
-                    musicRepository.observeDownloadStatus(trackId).collect { status ->
-                        when (status) {
-                            com.stash.core.model.DownloadStatus.IN_PROGRESS,
-                            com.stash.core.model.DownloadStatus.PENDING -> {
-                                if (key.isNotBlank()) _downloadingIds.update { it + key }
-                            }
-                            com.stash.core.model.DownloadStatus.COMPLETED -> {
-                                if (key.isNotBlank()) {
-                                    _downloadingIds.update { it - key }
-                                    _downloadedIds.update { it + key }
-                                    _waitingForLosslessIds.update { it - key }
+                    var terminal = false
+                    musicRepository.observeDownloadStatus(trackId)
+                        .takeWhile { !terminal }
+                        .collect { status ->
+                            when (status) {
+                                DownloadStatus.IN_PROGRESS,
+                                DownloadStatus.PENDING -> {
+                                    if (key.isNotBlank()) _downloadingIds.update { it + key }
                                 }
-                            }
-                            com.stash.core.model.DownloadStatus.FAILED -> {
-                                if (key.isNotBlank()) _downloadingIds.update { it - key }
-                                _userMessages.tryEmit("Download failed: ${item.title}")
-                            }
-                            com.stash.core.model.DownloadStatus.WAITING_FOR_LOSSLESS -> {
-                                if (key.isNotBlank()) {
-                                    _downloadingIds.update { it - key }
-                                    _waitingForLosslessIds.update { it + key }
+                                DownloadStatus.COMPLETED -> {
+                                    if (key.isNotBlank()) {
+                                        _downloadingIds.update { it - key }
+                                        _downloadedIds.update { it + key }
+                                        _waitingForLosslessIds.update { it - key }
+                                    }
+                                    terminal = true
                                 }
-                                _userMessages.tryEmit("Waiting for lossless source…")
+                                DownloadStatus.FAILED -> {
+                                    if (key.isNotBlank()) _downloadingIds.update { it - key }
+                                    _userMessages.tryEmit("Download failed: ${item.title}")
+                                    terminal = true
+                                }
+                                DownloadStatus.SKIPPED -> {
+                                    if (key.isNotBlank()) {
+                                        _downloadingIds.update { it - key }
+                                        _waitingForLosslessIds.update { it - key }
+                                    }
+                                    terminal = true
+                                }
+                                DownloadStatus.WAITING_FOR_LOSSLESS -> {
+                                    if (key.isNotBlank()) {
+                                        _downloadingIds.update { it - key }
+                                        _waitingForLosslessIds.update { it + key }
+                                    }
+                                    _userMessages.tryEmit("Waiting for lossless source…")
+                                }
+                                null -> Unit
                             }
-                            else -> {}
                         }
-                    }
                 } else {
                     if (key.isNotBlank()) {
                         _downloadingIds.update { it - key }
@@ -152,7 +202,14 @@ class DesktopTrackActionsDelegate @Inject constructor(
                 if (e is CancellationException) throw e
                 if (key.isNotBlank()) _downloadingIds.update { it - key }
                 _userMessages.tryEmit("Couldn't queue download")
+            } finally {
+                if (key.isNotBlank()) {
+                    downloadObserverJobs.remove(key)
+                }
             }
+        }
+        if (key.isNotBlank()) {
+            downloadObserverJobs.put(key, job)?.cancel()
         }
     }
 
@@ -165,7 +222,7 @@ class DesktopTrackActionsDelegate @Inject constructor(
     }
 
     override fun playNext(item: TrackItem) {
-        scope().launch {
+        activeScope().launch {
             try {
                 val added = playerRepository.addNext(item.toDomainTrack())
                 _userMessages.tryEmit(if (added) "Playing next" else "Couldn't add to queue")
@@ -177,20 +234,20 @@ class DesktopTrackActionsDelegate @Inject constructor(
     }
 
     override fun startRadio(item: TrackItem) {
-        scope().launch {
+        activeScope().launch {
             val started = playerRepository.startRadio(
                 RadioSeed.Song(
                     title = item.title,
                     artist = item.artist,
                     ytVideoId = item.videoId,
-                )
+                ),
             ) is RadioStartResult.Started
             if (!started) _userMessages.tryEmit("Couldn't start a radio from this — try again in a moment.")
         }
     }
 
     override fun addToQueue(item: TrackItem) {
-        scope().launch {
+        activeScope().launch {
             try {
                 val added = playerRepository.addToQueue(item.toDomainTrack())
                 _userMessages.tryEmit(if (added) "Added to queue" else "Couldn't add to queue")
@@ -207,7 +264,7 @@ class DesktopTrackActionsDelegate @Inject constructor(
             ?.takeIf { it > 0L }
 
     override fun addToPlaylist(item: TrackItem, playlistId: Long) {
-        scope().launch {
+        activeScope().launch {
             try {
                 val trackId = ensureTrackPersisted(item) ?: run {
                     _userMessages.tryEmit("Couldn't add to playlist")
@@ -223,7 +280,7 @@ class DesktopTrackActionsDelegate @Inject constructor(
     }
 
     override fun createPlaylistAndAdd(item: TrackItem, name: String) {
-        scope().launch {
+        activeScope().launch {
             try {
                 val trackId = ensureTrackPersisted(item) ?: run {
                     _userMessages.tryEmit("Couldn't add to playlist")
@@ -240,7 +297,10 @@ class DesktopTrackActionsDelegate @Inject constructor(
     }
 
     override fun onOwnerCleared() {
-        stopPreview()
+        synchronized(scopeLock) {
+            cancelTransientJobs()
+            boundScope = null
+        }
     }
 
     private fun TrackItem.toDomainTrack(): Track =
@@ -249,10 +309,9 @@ class DesktopTrackActionsDelegate @Inject constructor(
             title = title,
             artist = artist,
             album = album.orEmpty(),
-            albumArtist = albumArtist.orEmpty(),
             durationMs = (durationSeconds * 1000).toLong(),
             albumArtUrl = thumbnailUrl,
-            youtubeId = videoId.ifBlank { null },
+            youtubeId = videoId,
             source = MusicSource.YOUTUBE,
             isStreamable = true,
         )

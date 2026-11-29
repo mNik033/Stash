@@ -53,6 +53,7 @@ interface DesktopComponent {
     fun database(): StashDatabase
     fun musicRepository(): MusicRepository
     fun playerRepository(): PlayerRepository
+    fun desktopPlayerRepository(): com.stash.core.media.DesktopPlayerRepository
     fun playbackEngine(): PlaybackEngine
     fun mpvPlaybackEngine(): MpvPlaybackEngine
     fun macOsMediaControls(): MacOsMediaControls

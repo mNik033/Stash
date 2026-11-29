@@ -20,6 +20,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 
 private interface WindowsShell32 : Library {
     fun SetCurrentProcessExplicitAppUserModelID(appID: WString): Int
@@ -64,6 +66,13 @@ fun main() {
 
         Window(
             onCloseRequest = {
+                runCatching {
+                    runBlocking {
+                        withTimeoutOrNull(1_500L) {
+                            component.desktopPlayerRepository().persistPlaybackStateNow()
+                        }
+                    }
+                }
                 runCatching { component.macOsMediaControls().close() }
                 runCatching { component.mpvPlaybackEngine().close() }
                 exitApplication()

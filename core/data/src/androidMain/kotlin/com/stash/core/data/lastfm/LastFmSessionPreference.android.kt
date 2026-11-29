@@ -19,27 +19,13 @@ import kotlinx.coroutines.flow.map
 import javax.inject.Inject
 import javax.inject.Singleton
 
-/** Persistent (username, sessionKey) pair from a successful Last.fm auth. */
-data class LastFmSession(
-    val username: String,
-    val sessionKey: String,
-)
-
-/** Dedicated DataStore for Last.fm session — independent of other prefs. */
 private val Context.lastFmDataStore: DataStore<Preferences> by preferencesDataStore(
     name = "lastfm_session",
     corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() },
 )
 
-/**
- * DataStore-backed storage for the user's Last.fm session. Session keys
- * do not expire per Last.fm — once stored, the user stays connected
- * until they explicitly disconnect (which calls [clear]).
- *
- * Session keys are encrypted at rest with [EncryptionManager].
- */
 @Singleton
-class LastFmSessionPreference @Inject constructor(
+actual class LastFmSessionPreference @Inject constructor(
     @ApplicationContext private val context: Context,
     private val encryption: EncryptionManager,
 ) {
@@ -51,25 +37,18 @@ class LastFmSessionPreference @Inject constructor(
     private val bannerDismissedKey = booleanPreferencesKey("home_banner_dismissed")
     private val firstArtistOnlyKey = booleanPreferencesKey("scrobble_first_artist_only")
 
-    val session: Flow<LastFmSession?> = context.lastFmDataStore.data.map { prefs ->
+    actual val session: Flow<LastFmSession?> = context.lastFmDataStore.data.map { prefs ->
         val u = prefs[usernameKey]
         val rawKey = prefs[sessionKeyKey]
         val k = rawKey?.let { encryption.decryptString(it) }
         if (u.isNullOrBlank() || k.isNullOrBlank()) null else LastFmSession(u, k)
     }
 
-    /**
-     * Whether the user dismissed the Home "Connect Last.fm" nudge banner.
-     * Sticky — once set, the banner stays hidden forever (the user can
-     * still connect via Settings). If they ever disconnect after
-     * connecting, this flag is reset so the banner can come back if they
-     * rack up more pending plays without reconnecting.
-     */
-    val bannerDismissed: Flow<Boolean> = context.lastFmDataStore.data.map { prefs ->
+    actual val bannerDismissed: Flow<Boolean> = context.lastFmDataStore.data.map { prefs ->
         prefs[bannerDismissedKey] ?: false
     }
 
-    suspend fun save(session: LastFmSession) {
+    actual suspend fun save(session: LastFmSession) {
         val encryptedKey = encryption.encryptString(session.sessionKey)
         context.lastFmDataStore.edit {
             it[usernameKey] = session.username
@@ -77,33 +56,24 @@ class LastFmSessionPreference @Inject constructor(
         }
     }
 
-    suspend fun clear() {
-        // The Last.fm recap's copy of this account's scrobbles goes with the session.
+    actual suspend fun clear() {
         runCatching { com.stash.core.data.lastfm.recap.LastFmRecapStore.clearUsers(context.filesDir) }
         context.lastFmDataStore.edit {
             it.remove(usernameKey)
             it.remove(sessionKeyKey)
-            // Also reset the banner-dismissed flag so a user who
-            // disconnects and later accumulates more pending plays can
-            // see the nudge again.
             it.remove(bannerDismissedKey)
         }
     }
 
-    suspend fun setBannerDismissed(dismissed: Boolean) {
+    actual suspend fun setBannerDismissed(dismissed: Boolean) {
         context.lastFmDataStore.edit { it[bannerDismissedKey] = dismissed }
     }
 
-    /**
-     * When true, only the primary (first) artist is submitted to Last.fm.
-     * Off by default. Deliberately NOT cleared by [clear] — a user who
-     * disconnects and reconnects keeps their choice.
-     */
-    val firstArtistOnly: Flow<Boolean> = context.lastFmDataStore.data.map { prefs ->
+    actual val firstArtistOnly: Flow<Boolean> = context.lastFmDataStore.data.map { prefs ->
         prefs[firstArtistOnlyKey] ?: false
     }
 
-    suspend fun setFirstArtistOnly(enabled: Boolean) {
+    actual suspend fun setFirstArtistOnly(enabled: Boolean) {
         context.lastFmDataStore.edit { it[firstArtistOnlyKey] = enabled }
     }
 }

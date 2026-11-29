@@ -79,10 +79,13 @@ abstract class DesktopPlatformModule {
         @Singleton
         fun provideLastFmCredentials(appVersionProvider: AppVersionProvider): com.stash.core.data.lastfm.LastFmCredentials =
             com.stash.core.data.lastfm.LastFmCredentials(
-                apiKey = "",
-                apiSecret = "",
-                extraReadApiKeys = emptyList(),
-                proxyUrl = null,
+                apiKey = GeneratedLastFmConfig.API_KEY,
+                apiSecret = GeneratedLastFmConfig.API_SECRET,
+                extraReadApiKeys = GeneratedLastFmConfig.EXTRA_API_KEYS
+                    .split(',')
+                    .map { it.trim() }
+                    .filter { it.isNotEmpty() },
+                proxyUrl = GeneratedLastFmConfig.PROXY_URL.takeIf { it.isNotBlank() },
                 appVersion = appVersionProvider.versionName,
             )
     }

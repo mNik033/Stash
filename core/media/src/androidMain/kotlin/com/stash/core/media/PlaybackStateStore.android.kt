@@ -11,6 +11,8 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.stash.core.model.PlaybackSource
+import com.stash.core.model.RepeatMode
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.first
 import javax.inject.Inject
@@ -21,25 +23,8 @@ private val Context.playbackDataStore: DataStore<Preferences> by preferencesData
     corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() },
 )
 
-data class SavedPlaybackState(
-    val trackId: Long,
-    val positionMs: Long,
-    val queueIndex: Int,
-    /**
-     * The full playback queue as an ordered list of track ids, in the
-     * player's window order (the order `getMediaItemAt` returns, which is
-     * the original insertion order regardless of shuffle). Empty when no
-     * queue has been persisted yet — callers fall back to a single-track
-     * resume in that case.
-     */
-    val queueTrackIds: List<Long>,
-    val isShuffled: Boolean,
-    val repeatMode: com.stash.core.model.RepeatMode,
-    val source: com.stash.core.model.PlaybackSource,
-)
-
 @Singleton
-class PlaybackStateStore @Inject constructor(
+actual class PlaybackStateStore @Inject constructor(
     @ApplicationContext private val context: Context,
 ) {
     private object Keys {
@@ -52,7 +37,7 @@ class PlaybackStateStore @Inject constructor(
         val SOURCE = stringPreferencesKey("last_source")
     }
 
-    suspend fun savePosition(trackId: Long, positionMs: Long, queueIndex: Int) {
+    actual suspend fun savePosition(trackId: Long, positionMs: Long, queueIndex: Int) {
         context.playbackDataStore.edit { prefs ->
             prefs[Keys.TRACK_ID] = trackId
             prefs[Keys.POSITION_MS] = positionMs
@@ -60,17 +45,11 @@ class PlaybackStateStore @Inject constructor(
         }
     }
 
-    /**
-     * Persists the full queue separately from the (frequently updated)
-     * position. Caller should only invoke this when the queue contents or
-     * shuffle state actually change, not on every position tick, so the
-     * comma-joined id list isn't rewritten 4×/second.
-     */
-    suspend fun saveQueue(
+    actual suspend fun saveQueue(
         trackIds: List<Long>,
         isShuffled: Boolean,
-        repeatMode: com.stash.core.model.RepeatMode,
-        source: com.stash.core.model.PlaybackSource,
+        repeatMode: RepeatMode,
+        source: PlaybackSource,
     ) {
         context.playbackDataStore.edit { prefs ->
             prefs[Keys.QUEUE_IDS] = trackIds.joinToString(",")
@@ -80,7 +59,7 @@ class PlaybackStateStore @Inject constructor(
         }
     }
 
-    suspend fun getLastPlaybackState(): SavedPlaybackState? {
+    actual suspend fun getLastPlaybackState(): SavedPlaybackState? {
         val prefs = context.playbackDataStore.data.first()
         val trackId = prefs[Keys.TRACK_ID] ?: return null
         val queueTrackIds = prefs[Keys.QUEUE_IDS]
@@ -88,9 +67,9 @@ class PlaybackStateStore @Inject constructor(
             ?.mapNotNull { it.toLongOrNull() }
             ?: emptyList()
         val repeatMode = prefs[Keys.REPEAT_MODE]
-            ?.let { runCatching { com.stash.core.model.RepeatMode.valueOf(it) }.getOrNull() }
-            ?: com.stash.core.model.RepeatMode.OFF
-        val source = com.stash.core.model.PlaybackSource.deserialize(prefs[Keys.SOURCE])
+            ?.let { runCatching { RepeatMode.valueOf(it) }.getOrNull() }
+            ?: RepeatMode.OFF
+        val source = PlaybackSource.deserialize(prefs[Keys.SOURCE])
         return SavedPlaybackState(
             trackId = trackId,
             positionMs = prefs[Keys.POSITION_MS] ?: 0L,
@@ -102,7 +81,7 @@ class PlaybackStateStore @Inject constructor(
         )
     }
 
-    suspend fun clear() {
+    actual suspend fun clear() {
         context.playbackDataStore.edit { it.clear() }
     }
 }

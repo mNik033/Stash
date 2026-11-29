@@ -29,6 +29,7 @@ kotlin {
 
             implementation(libs.kotlinx.coroutines.core)
             implementation(libs.kotlinx.serialization.json)
+            implementation(libs.datastore.preferences)
             implementation(libs.okhttp)
             implementation(libs.dagger)
         }
@@ -50,9 +51,6 @@ kotlin {
             // Coroutines
             implementation(libs.kotlinx.coroutines.android)
             implementation(libs.kotlinx.coroutines.guava)
-
-            // DataStore
-            implementation(libs.datastore.preferences)
 
             // DocumentFile
             implementation("androidx.documentfile:documentfile:1.0.1")
